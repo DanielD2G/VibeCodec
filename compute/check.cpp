@@ -1,5 +1,6 @@
 // The same headless receiver is compiled for Windows x64 and Android arm64.
 #include "codec.hpp"
+#include "latency.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -35,13 +36,18 @@ int main(int argc,char** argv)try{
     }
     Engine vk;
     vk.open(std::filesystem::absolute(argv[0]).parent_path()/"shaders",true);
+#ifdef __ANDROID__
+    DecodeThread thread;
+#endif
     Decoder warm(vk);
-    std::vector<uint8_t> plane(rawSize);
+    std::vector<uint8_t> plane(rawSize),expectedLast;
+    const size_t count=seconds*vibe::fps;
     uint64_t hash=14695981039346656037ULL;
     for(auto& frame:frames){
         warm.receive(frame.view());
         if(trace)hash=14695981039346656037ULL;
         hash=fingerprint(vk,plane,hash);
+        if(count && frame.header.index==(count-1)%frames.size())expectedLast=plane;
         if(trace){
             std::cout<<frame.header.index<<" "<<frame.header.kind<<" "<<std::hex<<hash<<std::dec<<"\n";
             if(const char* index=std::getenv("VBC_TRACE_FRAME"); index && frame.header.index==std::stoul(index)){
@@ -57,27 +63,43 @@ int main(int argc,char** argv)try{
     if(!seconds)return 0;
     std::vector<double> ticks;
     int late=0;
+    std::vector<int64_t> ready;
+    ready.reserve(seconds*vibe::fps);
     ticks.reserve(seconds*vibe::fps);
     auto epoch=Clock::now();
+#ifdef __ANDROID__
+    // Only wake the thread. No packet work before the scheduled time.
+    constexpr auto lead=std::chrono::microseconds(400);
+#else
+    constexpr auto lead=std::chrono::microseconds(0);
+#endif
     auto due=[&](size_t i){return epoch+std::chrono::nanoseconds(1000000000LL*i/vibe::fps);};
     while(ticks.size()<seconds*vibe::fps){
         Decoder decoder(vk);
         for(auto& frame:frames){
-            std::this_thread::sleep_until(due(ticks.size()));
+            auto target=due(ticks.size());
+            std::this_thread::sleep_until(target-lead);
+            while(Clock::now()<target){}
             auto start=Clock::now();
             decoder.receive(frame.view());
             auto end=Clock::now();
+            ready.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end-target).count());
             ticks.push_back(std::chrono::duration<double,std::milli>(end-start).count());
             if(end>due(ticks.size()))++late;
             if(ticks.size()==seconds*vibe::fps)break;
         }
     }
+    // The warm-up downloads each picture. Verify the uninterrupted queue
+    // too, with a full byte comparison after the very last timed fence.
+    vk.download(plane);
+    if(plane!=expectedLast)throw std::runtime_error("Timed decode differs from warm-up");
+    std::cout<<"last_nv12=verified\n";
     if(const char* path=std::getenv("VBC_SAMPLES")){
         std::ofstream out(path);
         out.exceptions(std::ios::badbit|std::ios::failbit);
-        out<<"tick,kind,service_ns\n";
+        out<<"tick,kind,service_ns,ready_ns\n";
         for(size_t i=0;i<ticks.size();i++){
-            out<<i<<','<<frames[i%frames.size()].header.kind<<','<<uint64_t(ticks[i]*1e6+0.5)<<'\n';
+            out<<i<<','<<frames[i%frames.size()].header.kind<<','<<uint64_t(ticks[i]*1e6+0.5)<<','<<ready[i]<<'\n';
         }
         out.close();
     }
@@ -89,14 +111,21 @@ int main(int argc,char** argv)try{
                  <<" sub_ms="<<(std::lower_bound(values.begin(),values.end(),1.0)-values.begin())
                  <<" over_period="<<(values.end()-std::upper_bound(values.begin(),values.end(),1000.0/vibe::fps))<<std::endl;
     };
-    for(uint32_t k:{Motion,Palette,Intra}){
+    for(uint32_t k:{3,4,5}){
         std::vector<double> mode;
-        for(size_t i=0;i<ticks.size();i++)if(frames[i%frames.size()].header.kind==k)mode.push_back(ticks[i]);
+        for(size_t i=0;i<ticks.size();i++){
+            auto& h=frames[i%frames.size()].header;
+            if(h.kind==k)mode.push_back(ticks[i]);
+        }
         if(!mode.empty()){
             std::cout<<"kind="<<k<<" count="<<mode.size();
             stats(mode);
         }
     }
+    std::vector<double> elapsed;
+    for(auto ns:ready)elapsed.push_back(ns/1e6);
+    std::cout<<"ready_from_due";
+    stats(elapsed);
     std::cout<<"ticks="<<ticks.size()<<" late="<<late;
     stats(ticks);
     return 0;

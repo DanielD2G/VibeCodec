@@ -53,6 +53,24 @@ int sum4(ivec4 p){return p.x+p.y+p.z+p.w;}
 void cosine(inout ivec4 a[4],int lane){
     int base=(lane/16)*256;
     int row=lane%16;
+#ifdef INVERSE
+    // Output rows j and 15-j differ only in the sign of odd frequencies.
+    [[unroll]] for(int j=0;j<8;j++){
+        ivec4 x=matrix[4*j]*a[0]+matrix[4*j+1]*a[1]+matrix[4*j+2]*a[2]+matrix[4*j+3]*a[3];
+        int even=x.x+x.z+8,odd=x.y+x.w;
+        rows[base+16*j+row]=(even+odd)>>4;
+        rows[base+16*(15-j)+row]=(even-odd)>>4;
+    }
+    barrier();
+    ivec4 b[4];
+    [[unroll]] for(int j=0;j<4;j++)[[unroll]] for(int i=0;i<4;i++)b[j][i]=rows[lane*16+j*4+i];
+    [[unroll]] for(int j=0;j<8;j++){
+        ivec4 x=matrix[4*j]*b[0]+matrix[4*j+1]*b[1]+matrix[4*j+2]*b[2]+matrix[4*j+3]*b[3];
+        int even=x.x+x.z+2048,odd=x.y+x.w;
+        a[j/4][j%4]=(even+odd)>>12;
+        a[3-j/4][3-j%4]=(even-odd)>>12;
+    }
+#else
     for(int j=0;j<16;j++){
         ivec4 x=matrix[4*j]*a[0]+matrix[4*j+1]*a[1]+matrix[4*j+2]*a[2]+matrix[4*j+3]*a[3];
         rows[base+16*j+row]=(sum4(x)+8)>>4;
@@ -64,4 +82,5 @@ void cosine(inout ivec4 a[4],int lane){
         ivec4 x=matrix[4*j]*b[0]+matrix[4*j+1]*b[1]+matrix[4*j+2]*b[2]+matrix[4*j+3]*b[3];
         a[j/4][j%4]=(sum4(x)+2048)>>12;
     }
+#endif
 }

@@ -8,7 +8,7 @@ En la [comparación directa de 19.800 cuadros por perfil](reports/SUBMS.md), la 
 
 VBC2 usa movimiento, residuos, paletas y referencias independientes en Vulkan. La entrada y la salida de la medición son superficies NV12 residentes en GPU. Se incluyen las conversiones de plano, la entrega de los bytes y la espera de ambas etapas. Quedan fuera captura, transporte y pantalla. La [prueba en la Legion](reports/LEGION.md) mide por separado la decodificación en la Adreno 840 y el decodificador HEVC de Qualcomm.
 
-En la Legion Tab TB323FU con Android 16, VBC2 tardó **2,191 ms de mediana y 2,902 ms de p95** en decodificar. De 19.800 cuadros, 232 tardaron más de 6,061 ms en el decodificador y 324 terminaron fuera de plazo al contar también el retraso de inicio. Los valores de menos de 1 ms obtenidos en la RTX no se trasladan a la tablet.
+En la [Legion Tab con la ruta optimizada de Adreno](reports/ADRENO.md), la mediana bajó de **2,191 a 0,966 ms** y la media de 2,250 a 0,981 ms. El p95 fue 1,287 ms. De 19.800 cuadros, 11.642 quedaron por debajo de 1 ms y 19 terminaron fuera de plazo a 165 Hz. El peor caso alcanzó 21,619 ms. Los mismos bytes produjeron las mismas huellas de imagen. Clue estuvo activo durante parte de ambas pruebas nuevas. El receptor se midió por separado.
 
 ```powershell
 .\tools\build-vbc2.ps1

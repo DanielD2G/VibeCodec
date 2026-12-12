@@ -38,11 +38,28 @@ class Engine {
     std::array<Buffer,2> encRef{},decRef{};
     Buffer packet{},readback{},received{},scratch{},surface{},work{},display{};
     unsigned enc{},dec{};
-    Buffer allocate(size_t n, VkMemoryPropertyFlags flags);
+    struct Slot {
+        VkCommandBuffer commands{};
+        VkDescriptorSet descriptors{};
+        VkFence done{};
+        Buffer groups{};
+    };
+    std::array<Slot,2> slots{};
+    VkSemaphore timeline{};
+    PFN_vkSignalSemaphore signalHost{};
+    uint64_t value{};
+    int pending=-1;
+    Buffer allocate(size_t n,VkMemoryPropertyFlags flags,VkBufferUsageFlags extra=0);
+    void recordReceiver(unsigned index);
+    void enqueue(unsigned index);
+    VkResult release();
+    void drain();
+    void wait(VkFence completion);
     void begin();
     void finish();
     void barrier(VkPipelineStageFlags src, VkAccessFlags writes, VkPipelineStageFlags dst, VkAccessFlags reads);
-    void bind(const std::array<Buffer,6>& b);
+    void bind(const std::array<Buffer,6>& b,VkCommandBuffer target,VkDescriptorSet targetSet);
+    void bind(const std::array<Buffer,6>& b){bind(b,cmd,set);}
     void stage(unsigned pass,uint32_t count);
 public:
     Engine()=default;

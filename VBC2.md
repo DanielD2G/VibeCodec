@@ -1,6 +1,6 @@
 # VBC2 · códec de cómputo para 3040 × 1904 a 165 Hz
 
-VBC2 usa Vulkan 1.1 en la RTX y comparte el código de reconstrucción con Android ARM64. Es un formato experimental propio de 8 bits, SDR BT.709, 4:2:0. Tanto la entrada como la salida son NV12 compacto, 8.682.240 bytes por imagen. El interior usa tres planos contiguos Y, U y V. Las dos conversiones se ejecutan en GPU. El perfil VBC1 con HEVC sigue disponible por separado.
+VBC2 usa Vulkan 1.1 en la RTX. El receptor en Android ARM64 puede usar Vulkan 1.2 para solapar el envío de comandos y la reconstrucción. Es un formato experimental propio de 8 bits, SDR BT.709, 4:2:0. Tanto la entrada como la salida son NV12 compacto, 8.682.240 bytes por imagen. El interior usa tres planos contiguos Y, U y V. Las dos conversiones se ejecutan en GPU. El perfil VBC1 con HEVC sigue disponible por separado.
 
 ## Probar en Windows
 
@@ -10,10 +10,11 @@ Desde la raíz del repositorio se necesita MSYS2 UCRT64 en `C:\msys64`, GCC C++2
 .\tools\build-vbc2.ps1
 $python = 'C:\msys64\ucrt64\bin\python.exe'
 & $python tests\vbc2_roundtrip.py
+& $python tests\vbc2_edges.py
 & $python tools\vbc2.py --scenes pattern noise --seconds 3 --runs 1 --vmaf
 ```
 
-El script obtiene los paquetes fijados de MSYS2 en `build/vk/`, comprueba sus SHA-256 y compila los doce programas de GPU. Valida los módulos con `spirv-val` y ejecuta CTest. Los paquetes se extraen dentro del proyecto. El proceso no instala un controlador ni cambia ajustes del sistema.
+El script obtiene los paquetes fijados de MSYS2 en `build/vk/`, comprueba sus SHA-256 y compila los trece programas de GPU. Valida los módulos con `spirv-val` y ejecuta CTest. Los paquetes se extraen dentro del proyecto. El proceso no instala un controlador ni cambia ajustes del sistema.
 
 ### Comprimir y descomprimir archivos
 
@@ -49,11 +50,19 @@ $run = Get-ChildItem out -Directory -Filter "tablet-vbc2-*" | Sort-Object Name |
 
 El primer script usa el NDK indicado mediante `-Ndk` o `ANDROID_NDK_HOME`. Si no está definido, descarga el NDK r29 de Google, verifica su SHA-256 y extrae la cadena LLVM en `build/`. El ejecutable ARM64 requiere Android API 31 o superior y Vulkan. La prueba usa por defecto `out/nv12/cuts-0.vbc2`. Se puede elegir otro con `-Clip`.
 
-Generá primero el par de clips con el comando de comparación en PC. Para la rama HEVC se necesita Java 17 o posterior y el JAR de `build-android.ps1`. Con `-DryRun` se validan los clips en Windows. Con la tablet conectada y ADB autorizado, `-Compare` ejecuta HEVC, VBC2, VBC2, HEVC. Cada tramo dura el número de segundos indicado. Para medir únicamente VBC2 omití `-Compare`. Usá `-Serial` si hay varios dispositivos. El control por defecto es `out/nv12/cuts-vbc1-0.vbc`. Para otra comparación indicá `-HevcClip` y `-Clip` con la misma fuente y duración, sin registros HOLD.
+Generá primero el par de clips con el comando de comparación en PC. Para la rama HEVC se necesita Java 17 o posterior y el JAR de `build-android.ps1`. Con `-DryRun` se validan los clips en Windows. Con la tablet conectada y ADB autorizado, `-Compare` ejecuta HEVC, VBC2, VBC2, HEVC. Cada tramo dura el número de segundos indicado. Para medir únicamente VBC2 omití `-Compare`. Con `-Repeat 2 -Seconds 60` se miden dos minutos en dos procesos distintos y se agrupan las 19.800 observaciones. Usá `-Serial` si hay varios dispositivos. El control por defecto es `out/nv12/cuts-vbc1-0.vbc`. Para otra comparación indicá `-HevcClip` y `-Clip` con la misma fuente y duración, sin registros HOLD.
 
 El script comprueba modelo y actividad en primer plano. Copia los archivos de la prueba a un directorio temporal único y los retira al terminar. No instala APK. Durante el calentamiento, VBC2 lee todas las superficies de vuelta y compara su huella acumulada con la RTX. La huella es una prueba de consistencia, sin valor criptográfico. Si coincide, mide hasta obtener NV12 en la GPU. El receptor autónomo comparte el plano Y de salida con la referencia y solo intercala UV. El código de interpolación usa coordenadas modulares positivas en los bordes. HEVC entrega un búfer directo para la configuración inicial de MediaCodec y espera la salida de cada imagen antes de enviar la siguiente.
 
-En `out/tablet-vbc2-*/` quedan el log, las huellas de archivos y un CSV por tramo. El analizador valida la secuencia y vuelve a calcular los percentiles con todas las muestras originales. Los CSV se escriben después de medir. En caso de diferencias, `vbc2check CLIP 0 --trace` permite comparar las huellas individuales de cada cuadro entre GPU. [Resultados en la Legion](reports/LEGION.md).
+En `out/tablet-vbc2-*/` quedan el log, las huellas de archivos y un CSV por tramo. El analizador valida la secuencia y vuelve a calcular los percentiles con todas las muestras originales. Los CSV se escriben después de medir. En caso de diferencias, `vbc2check CLIP 0 --trace` permite comparar las huellas individuales de cada cuadro entre GPU. [Comparación con HEVC](reports/LEGION.md) · [Resultados optimizados en la Adreno](reports/ADRENO.md).
+
+### Ruta de baja latencia en Android
+
+El receptor elige `restore16` cuando la GPU ofrece enteros de 16 bits. Conserva la acumulación vertical a 32 bits. Los valores de Hadamard están acotados por 16 × 1.678 y la suma horizontal por 88 × 255. Cuando faltan esas operaciones se conserva la variante de 32 bits. La transformada inversa de 16 × 16 aprovecha la simetría de los coeficientes sin cambiar el redondeo.
+
+Con semáforos de línea de tiempo de Vulkan 1.2, dos listas de comandos fijas alternan los búferes de referencia y destino. El primer cuadro incluye el primer envío. Mientras se reconstruye cada imagen se encola la lista de la siguiente, que queda bloqueada hasta recibir y validar sus propios datos. La CPU selecciona el modo mediante grupos indirectos. La copia, la señal, el envío de la siguiente lista y la espera por NV12 están dentro del intervalo medido. Una lectura o el cierre liberan cualquier espera pendiente con cero grupos. `VBC_DIRECT=1` permite probar el envío convencional. En Windows, `VBC_MOBILE=1` activa estas rutas en el receptor autónomo.
+
+En Android, `DecodeThread` elige para el hilo de recepción los procesadores permitidos con mayor frecuencia máxima anunciada y restaura la afinidad al salir. `VBC_DEFAULT_CPU=1` deja la selección al sistema. El banco solicita el despertar 400 µs antes de cada entrega, sin procesar datos hasta su hora. El receptor consulta la finalización de la GPU durante un máximo de 1.250 µs antes de bloquearse. Estas esperas activas pueden aumentar el consumo. El CSV incluye el servicio desde la entrega (`service_ns`) y el tiempo desde el instante programado (`ready_ns`). Después del último cuadro cronometrado se compara su superficie completa con la de calentamiento.
 
 ## API y formato
 

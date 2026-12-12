@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 #include "common.glsl"
 #define INVERSE
 #include "cosine.glsl"
@@ -18,7 +19,7 @@ void main(){
     }
     barrier();
     ivec4 a[4];
-    for(int j=0;j<4;j++)for(int i=0;i<4;i++)a[j][i]=coeff[lane*16+4*j+i];
+    [[unroll]] for(int j=0;j<4;j++)[[unroll]] for(int i=0;i<4;i++)a[j][i]=coeff[lane*16+4*j+i];
     if(lane%16==0){
         uint k=uint(lane/16);
         a[0].x=(int((packet[head+k/4u]>>((k%4)*8))&255u)-128)*16;
@@ -27,5 +28,5 @@ void main(){
     int addr,stride;
     bool valid;
     coords(lane,addr,stride,valid);
-    if(valid)for(int j=0;j<4;j++)dst[addr+j]=bytes(a[j]+128);
+    if(valid)[[unroll]] for(int j=0;j<4;j++)dst[addr+j]=bytes(a[j]+128);
 }

@@ -3,6 +3,7 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -26,7 +27,15 @@ constexpr auto write=VK_ACCESS_SHADER_WRITE_BIT;
 }
 Engine::~Engine(){
     if(device){
+        // A lost packet or validation exception must not strand the queue.
+        if(pending>=0){
+            auto& args=slots[pending].groups;
+            std::memset(args.host,0,args.size);
+            release();
+        }
         vkDeviceWaitIdle(device);
+        for(auto& slot:slots)vkDestroyFence(device,slot.done,nullptr);
+        vkDestroySemaphore(device,timeline,nullptr);
         for(auto& b:owned){
             if(b.host) vkUnmapMemory(device,b.memory);
             vkDestroyBuffer(device,b.handle,nullptr);
@@ -42,12 +51,12 @@ Engine::~Engine(){
     }
     if(instance)vkDestroyInstance(instance,nullptr);
 }
-Buffer Engine::allocate(size_t n,VkMemoryPropertyFlags flags){
+Buffer Engine::allocate(size_t n,VkMemoryPropertyFlags flags,VkBufferUsageFlags extra){
     auto& b=owned.emplace_back();
     b.size=n;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size=n;
-    info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.usage=extra|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VK_CHECK(vkCreateBuffer(device,&info,nullptr,&b.handle));
     VkMemoryRequirements req{};
     vkGetBufferMemoryRequirements(device,b.handle,&req);
@@ -75,7 +84,14 @@ Buffer Engine::allocate(size_t n,VkMemoryPropertyFlags flags){
 void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName="VibeCodec";
-    app.apiVersion=VK_API_VERSION_1_1;
+#ifdef __ANDROID__
+    const bool mobile=receiveOnly;
+#else
+    const bool mobile=receiveOnly && std::getenv("VBC_MOBILE");
+#endif
+    uint32_t version=VK_API_VERSION_1_1;
+    if(mobile)VK_CHECK(vkEnumerateInstanceVersion(&version));
+    app.apiVersion=std::min(version,VK_API_VERSION_1_2);
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo=&app;
     VK_CHECK(vkCreateInstance(&ici,nullptr,&instance));
@@ -108,7 +124,28 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     qci.queueCount=1; qci.queueFamilyIndex=family; qci.pQueuePriorities=&priority;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.queueCreateInfoCount=1; dci.pQueueCreateInfos=&qci;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(gpu,&properties);
+    VkPhysicalDeviceTimelineSemaphoreFeatures feature{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+    VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    if(mobile && !std::getenv("VBC_DIRECT") &&
+       std::min(app.apiVersion,properties.apiVersion)>=VK_API_VERSION_1_2)supported.pNext=&feature;
+    vkGetPhysicalDeviceFeatures2(gpu,&supported);
+    VkPhysicalDeviceFeatures enabled{};
+    enabled.shaderInt16=mobile && supported.features.shaderInt16;
+    dci.pEnabledFeatures=&enabled;
+    if(feature.timelineSemaphore)dci.pNext=&feature;
     VK_CHECK(vkCreateDevice(gpu,&dci,nullptr,&device));
+    if(feature.timelineSemaphore){
+        signalHost=reinterpret_cast<PFN_vkSignalSemaphore>(vkGetDeviceProcAddr(device,"vkSignalSemaphore"));
+        if(!signalHost)throw std::runtime_error("Missing Vulkan host signal");
+        VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        type.semaphoreType=VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        info.pNext=&type;
+        VK_CHECK(vkCreateSemaphore(device,&info,nullptr,&timeline));
+    }
+    if(mobile)std::cerr<<"Receiver int16="<<enabled.shaderInt16<<" timeline="<<(timeline!=VK_NULL_HANDLE)<<"\n";
     vkGetDeviceQueue(device,family,0,&queue);
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VK_CHECK(vkCreateFence(device,&fi,nullptr,&fence));
@@ -124,9 +161,10 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.bindingCount=6; li.pBindings=slots;
     VK_CHECK(vkCreateDescriptorSetLayout(device,&li,nullptr,&bindings));
-    VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6};
+    const uint32_t sets=timeline?3:1;
+    VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6*sets};
     VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    di.maxSets=1; di.poolSizeCount=1; di.pPoolSizes=&count;
+    di.maxSets=sets; di.poolSizeCount=1; di.pPoolSizes=&count;
     VK_CHECK(vkCreateDescriptorPool(device,&di,nullptr,&descriptors));
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool=descriptors; ai.descriptorSetCount=1; ai.pSetLayouts=&bindings;
@@ -135,6 +173,7 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     pi.setLayoutCount=1; pi.pSetLayouts=&bindings;
     VK_CHECK(vkCreatePipelineLayout(device,&pi,nullptr,&layout));
     const char* names[]={"search","analyze","threshold","pack","restore","refine","palette","unpalette","intra","refresh","nv12in","nv12out"};
+    if(enabled.shaderInt16)names[4]="restore16";
     for(unsigned i=0;i<pipes.size();i++){
         if(receiveOnly&&i!=4&&i!=7&&i!=9&&i!=11)continue;
         std::ifstream file(path/(std::string(names[i])+".spv"),std::ios::binary|std::ios::ate);
@@ -165,7 +204,11 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     surface=allocate(rawSize,cached);
     static_assert(paletteCapacity>=capacity);
     received=allocate(intraCapacity,local|cpu);
-    if(receiveOnly){scratch=allocate(256,local);return;}
+    if(receiveOnly){
+        scratch=allocate(256,local);
+        if(timeline)for(unsigned i=0;i<2;i++)recordReceiver(i);
+        return;
+    }
     for(auto& f:encRef) f=allocate(rawSize,local);
     work=allocate(rawSize,local);
     packet=allocate(intraCapacity,local);
@@ -191,29 +234,35 @@ void Engine::finish(){
     submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     VK_CHECK(vkResetFences(device,1,&fence));
     VK_CHECK(vkQueueSubmit(queue,1,&submit,fence));
-#ifdef _WIN32
+    wait(fence);
+}
+void Engine::wait(VkFence completion){
+#ifdef __ANDROID__
+    constexpr int spin=1250;
+#else
+    constexpr int spin=650;
+#endif
     // Cap active waiting. A long GPU queue must yield the CPU.
-    auto until=std::chrono::steady_clock::now()+std::chrono::microseconds(650);
+    auto until=std::chrono::steady_clock::now()+std::chrono::microseconds(spin);
     do{
-        auto status=vkGetFenceStatus(device,fence);
+        auto status=vkGetFenceStatus(device,completion);
         if(status==VK_SUCCESS)return;
         if(status!=VK_NOT_READY)check(status,"poll GPU");
     }while(std::chrono::steady_clock::now()<until);
-#endif
-    VK_CHECK(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000));
+    VK_CHECK(vkWaitForFences(device,1,&completion,VK_TRUE,1000000000));
 }
-void Engine::bind(const std::array<Buffer,6>& buffers){
+void Engine::bind(const std::array<Buffer,6>& buffers,VkCommandBuffer target,VkDescriptorSet targetSet){
     VkDescriptorBufferInfo infos[6]{};
     VkWriteDescriptorSet writes[6]{};
     for(unsigned i=0;i<6;i++){
         infos[i]={buffers[i].handle,0,buffers[i].size};
         writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet=set; writes[i].dstBinding=i; writes[i].descriptorCount=1;
+        writes[i].dstSet=targetSet; writes[i].dstBinding=i; writes[i].descriptorCount=1;
         writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[i].pBufferInfo=&infos[i];
     }
     vkUpdateDescriptorSets(device,6,writes,0,nullptr);
-    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
+    vkCmdBindDescriptorSets(target,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&targetSet,0,nullptr);
 }
 void Engine::stage(unsigned pass,uint32_t count){
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipes[pass]);
@@ -310,11 +359,94 @@ void Engine::validate(Data data,bool palette,bool intra){
         if(std::abs(int(int16_t(m)))>192||std::abs(int(int16_t(m>>16)))>192)throw std::runtime_error("Bad motion vector");
     }
 }
+// Two reusable command buffers alternate the reference and output pictures.
+// Only a semaphore value authorizes the GPU to read the new host-coherent
+// packet and dispatch arguments. There is never a second picture in flight.
+void Engine::recordReceiver(unsigned index){
+    Slot& slot=slots[index];
+    slot.groups=allocate(4*sizeof(VkDispatchIndirectCommand),cpu,VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VK_CHECK(vkCreateFence(device,&fi,nullptr,&slot.done));
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool=descriptors; ai.descriptorSetCount=1; ai.pSetLayouts=&bindings;
+    VK_CHECK(vkAllocateDescriptorSets(device,&ai,&slot.descriptors));
+    VkCommandBufferAllocateInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ci.commandPool=pool; ci.commandBufferCount=1;
+    VK_CHECK(vkAllocateCommandBuffers(device,&ci,&slot.commands));
+    auto target=slot.commands;
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VK_CHECK(vkBeginCommandBuffer(target,&bi));
+    auto out=decRef[1-index];
+    bind({surface,decRef[index],out,received,scratch,out},target,slot.descriptors);
+    VkMemoryBarrier visibility{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    visibility.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT;
+    visibility.dstAccessMask=read|VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    vkCmdPipelineBarrier(target,VK_PIPELINE_STAGE_HOST_BIT,compute|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                         0,1,&visibility,0,nullptr,0,nullptr);
+    auto dispatch=[&](unsigned pipe,unsigned offset){
+        vkCmdBindPipeline(target,VK_PIPELINE_BIND_POINT_COMPUTE,pipes[pipe]);
+        vkCmdDispatchIndirect(target,slot.groups.handle,offset*sizeof(VkDispatchIndirectCommand));
+    };
+    // Exactly one of these three dispatches has non-zero dimensions.
+    dispatch(4,0);
+    dispatch(7,1);
+    dispatch(9,2);
+    visibility.srcAccessMask=write;
+    visibility.dstAccessMask=read|write;
+    vkCmdPipelineBarrier(target,compute,compute,0,1,&visibility,0,nullptr,0,nullptr);
+    dispatch(11,3);
+    visibility.dstAccessMask=read|VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(target,compute,compute|transfer,0,1,&visibility,0,nullptr,0,nullptr);
+    VK_CHECK(vkEndCommandBuffer(target));
+}
+void Engine::enqueue(unsigned index){
+    auto& slot=slots[index];
+    ++value;
+    VkTimelineSemaphoreSubmitInfo ti{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    ti.waitSemaphoreValueCount=1; ti.pWaitSemaphoreValues=&value;
+    VkPipelineStageFlags stage=VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount=1; si.pCommandBuffers=&slot.commands;
+    si.waitSemaphoreCount=1; si.pWaitSemaphores=&timeline; si.pWaitDstStageMask=&stage;
+    si.pNext=&ti;
+    VK_CHECK(vkResetFences(device,1,&slot.done));
+    VK_CHECK(vkQueueSubmit(queue,1,&si,slot.done));
+    pending=int(index);
+}
+VkResult Engine::release(){
+    VkSemaphoreSignalInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+    info.semaphore=timeline;
+    info.value=value;
+    auto result=signalHost(device,&info);
+    if(result==VK_SUCCESS)pending=-1;
+    return result;
+}
+void Engine::drain(){
+    if(pending<0)return;
+    auto& slot=slots[pending];
+    std::memset(slot.groups.host,0,slot.groups.size);
+    VK_CHECK(release());
+    wait(slot.done);
+}
 void Engine::decode(Data data,bool palette,bool intra){
     validate(data,palette,intra);
     std::memcpy(received.host,data.data(),data.size());
     bool sharedLuma=decRef[dec].size>rawSize;
     if(sharedLuma)display=decRef[1-dec];
+    if(timeline){
+        if(pending<0)enqueue(dec);
+        VkDispatchIndirectCommand dims[4]{};
+        dims[palette?1:intra?2:0]={tiles,1,1};
+        dims[3]={chromaGroups,1,1};
+        std::memcpy(slots[dec].groups.host,dims,sizeof dims);
+        VK_CHECK(release());
+        // Pay the next submission while this picture executes. No access
+        // to the next frame, including its header, until the next receive.
+        enqueue(1-dec);
+        wait(slots[dec].done);
+        dec=1-dec;
+        return;
+    }
     begin();
     bind({surface,decRef[dec],decRef[1-dec],received,scratch,display});
     stage(palette?7:(intra?9:4),tiles);
@@ -323,6 +455,7 @@ void Engine::decode(Data data,bool palette,bool intra){
     dec=1-dec;
 }
 void Engine::download(std::span<uint8_t> out,bool sender){
+    drain();
     if(out.size()!=rawSize)throw std::invalid_argument("Invalid readback size");
     begin();
     VkBufferCopy copy{0,0,rawSize};

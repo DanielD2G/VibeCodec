@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(VibeCodec VERSION 0.2.1 LANGUAGES CXX)
+project(VibeCodec VERSION 0.2.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MINGW)
@@ -33,7 +33,7 @@ if(VBC2)
   add_executable(vbc2_tests tests/vbc2_core.cpp)
   target_link_libraries(vbc2_tests PRIVATE vbc2_codec)
   add_test(NAME vbc2_core COMMAND vbc2_tests)
-  foreach(SHADER search refine analyze threshold pack restore palette unpalette intra refresh nv12in nv12out)
+  foreach(SHADER search refine analyze threshold pack restore restore16 palette unpalette intra refresh nv12in nv12out)
     set(SPV "${CMAKE_BINARY_DIR}/shaders/${SHADER}.spv")
     add_custom_command(OUTPUT "${SPV}"
       COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/shaders"

@@ -1,0 +1,90 @@
+#version 450
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#include "common.glsl"
+// |WHT| <= 16*1678. The horizontal filter fits in 16 bits too
+// (sum of absolute weights <= 88). Accumulate vertical taps in 32 bits.
+i16vec4 walsh(i16vec4 v) {
+    i16vec4 a=v.xxzz+i16vec4(1,-1,1,-1)*v.yyww;
+    return a.xyxy+i16vec4(1,1,-1,-1)*a.zwzw;
+}
+void wht(inout i16vec4 a, inout i16vec4 b, inout i16vec4 c, inout i16vec4 d) {
+    i16vec4 ab=a+b, cd=c+d, ba=a-b, dc=c-d;
+    a=walsh(ab+cd);b=walsh(ba+dc);c=walsh(ab-cd);d=walsh(ba-dc);
+}
+layout(local_size_x=96) in;
+shared uint coeff[768];
+ivec4 unpackRow(uvec2 p){
+    return ivec4(int(p.x<<16)>>16,int(p.x)>>16,int(p.y<<16)>>16,int(p.y)>>16);
+}
+// Share seven source pixels across four horizontal outputs.
+i16vec4 predictX(int r, ivec3 cols, int shift, i16vec4 f){
+    uint u=ref[r+cols.x],v=ref[r+cols.y],z=ref[r+cols.z];
+    if(shift!=0){
+        u=(u>>shift)|(v<<(32-shift));
+        v=(v>>shift)|(z<<(32-shift));
+    }
+    i16vec4 a=i16vec4(pixels(u)),b=i16vec4(pixels(v));
+    return f.x*a+f.y*i16vec4(a.yzw,b.x)+f.z*i16vec4(a.zw,b.xy)+f.w*i16vec4(a.w,b.xyz);
+}
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    uint header=packet[TABLE+2u*tile()+1u];
+    uint start=header&65535u;
+    uint count=header>>16;
+    for(int i=lane;i<768;i+=96)coeff[i]=0;
+    barrier();
+    for(uint i=uint(lane);i<count;i+=96u){
+        uint val=(packet[BODY+start+i/2u]>>((i&1u)*16u))&65535u;
+        int value=((val&16u)==0u?1:-1)*Q[val&15u];
+        // Pack signed pairs in shared memory. Adjacent tokens can race.
+        if((val>>5)<1536u)atomicOr(coeff[val>>6],(uint(value)&65535u)<<((val>>1)&16u));
+    }
+    barrier();
+    ivec2 p,mv;
+    int w,h,base;
+    block(lane,p,w,h,base,mv);
+    if(p.y>=h)return;
+    ivec2 coord=p+(mv>>3),phase=mv&7;
+    int stride=w/4;
+    int addr=(base+p.y*w+p.x)/4;
+    bool fractional=(phase.x|phase.y)!=0;
+    int x=wrapAt(coord.x-int(fractional),w);
+    int y=wrapAt(coord.y-int(fractional),h);
+    int s=8*(x&3);
+    int c=x>>2;
+    int r=base/4+y*stride;
+    int end=base/4+h*stride;
+    ivec3 cols=ivec3(c,c+1>=stride?0:c+1,c+2>=stride?c+2-stride:c+2);
+    i16vec4 v[4];
+    [[unroll]] for(int i=0;i<4;i++){
+        int k=lane*8+2*i;
+        v[i]=i16vec4(unpackRow(uvec2(coeff[k],coeff[k+1])));
+    }
+    wht(v[0],v[1],v[2],v[3]);
+    if(!fractional){
+        [[unroll]] for(int i=0;i<4;i++){
+            uint raw=ref[r+cols.x];
+            if(s!=0)raw=(raw>>s)|(ref[r+cols.y]<<(32-s));
+            raw=bytes(pixels(raw)+((ivec4(v[i])+8)>>4));
+            dst[addr+i*stride]=raw;
+            r+=stride;
+            if(r>=end)r=base/4;
+        }
+        return;
+    }
+    i16vec4 fx=i16vec4(weights[phase.x]);ivec4 fy=weights[phase.y];
+    i16vec4 a=predictX(r,cols,s,fx);
+    r+=stride;if(r>=end)r=base/4;
+    i16vec4 b=predictX(r,cols,s,fx);
+    r+=stride;if(r>=end)r=base/4;
+    i16vec4 c0=predictX(r,cols,s,fx);
+    [[unroll]] for(int i=0;i<4;i++){
+        r+=stride;if(r>=end)r=base/4;
+        i16vec4 d=predictX(r,cols,s,fx);
+        ivec4 pred=clamp((fy.x*ivec4(a)+fy.y*ivec4(b)+fy.z*ivec4(c0)+fy.w*ivec4(d)+2048)>>12,0,255);
+        pred+=(ivec4(v[i])+8)>>4;
+        dst[addr+i*stride]=bytes(pred);
+        a=b;b=c0;c0=d;
+    }
+}

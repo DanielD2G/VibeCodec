@@ -4,17 +4,20 @@ param(
     [string]$Adb = "C:\Program Files\DroidScreen\adb\adb.exe",
     [string]$Serial = "",
     [switch]$Compare,
+    [ValidateRange(1,8)][int]$Repeat = 1,
     [string]$HevcClip = "out\nv12\cuts-vbc1-0.vbc",
     [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    if ($Compare -and $Repeat -ne 1) { throw "Use either -Compare or -Repeat" }
     if (!(Test-Path -LiteralPath $Clip)) { throw "Missing $Clip. Run tools/vbc2.py first." }
     if (!(Test-Path -LiteralPath build\vbc2-arm64)) { & .\tools\build-vbc2-android.ps1 }
     $files = @{
         "vbc2check" = "build\vbc2-arm64"
         "clip.vbc2" = $Clip
+        "shaders/restore16.spv" = "build\shaders\restore16.spv"
         "shaders/restore.spv" = "build\shaders\restore.spv"
         "shaders/unpalette.spv" = "build\shaders\unpalette.spv"
         "shaders/refresh.spv" = "build\shaders\refresh.spv"
@@ -53,7 +56,7 @@ try {
     $folder = "out\tablet-vbc2-$(Get-Date -Format yyyyMMdd-HHmmss)"
     New-Item $folder -ItemType Directory | Out-Null
     $log = "$folder\log.txt"
-    "model=$model seconds=$Seconds $result" | Tee-Object -FilePath $log
+    "model=$model seconds=$Seconds $result repeats=$Repeat" | Tee-Object -FilePath $log
     foreach ($key in $files.Keys) {
         "$key $((Get-FileHash -LiteralPath $files[$key]).Hash)" | Add-Content -LiteralPath $log
     }
@@ -64,7 +67,7 @@ try {
             Invoke-Vbc2Adb push $files[$leaf] "$dir/$leaf"
         }
         Invoke-Vbc2Adb shell chmod 500 "$dir/vbc2check"
-        $order = @('vbc2')
+        $order = @('vbc2') * $Repeat
         if ($Compare) {
             Invoke-Vbc2Adb shell chmod 444 "$dir/hevc.jar"
             $order = @('vbc1','vbc2','vbc2','vbc1')
