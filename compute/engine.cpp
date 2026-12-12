@@ -1,4 +1,7 @@
 #include "engine.hpp"
+#ifdef __ANDROID__
+#include <vulkan/vulkan_android.h>
+#endif
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -81,6 +84,71 @@ Buffer Engine::allocate(size_t n,VkMemoryPropertyFlags flags,VkBufferUsageFlags 
     }
     return b;
 }
+#ifdef __ANDROID__
+void Engine::openFront(const std::filesystem::path& shaders,AHardwareBuffer* first,AHardwareBuffer* second){
+    if(first==second)throw std::invalid_argument("Distinct front references required");
+    for(auto output:{first,second}){
+        if(!output)throw std::invalid_argument("Missing shared output");
+        AHardwareBuffer_Desc desc{};
+        AHardwareBuffer_describe(output,&desc);
+        if(desc.format!=AHARDWAREBUFFER_FORMAT_BLOB || desc.width<rawSize ||
+           !(desc.usage&AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER))
+            throw std::invalid_argument("Expected I420-sized GPU buffer");
+    }
+    outputBuffers[0]=first;outputBuffers[1]=second;
+    sharedOutput=true;
+    open(shaders,true);
+}
+Buffer Engine::importOutput(AHardwareBuffer* outputBuffer){
+    auto props=reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
+        vkGetDeviceProcAddr(device,"vkGetAndroidHardwareBufferPropertiesANDROID"));
+    if(!props)throw std::runtime_error("No AHB import support");
+    VkAndroidHardwareBufferPropertiesANDROID p{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+    VK_CHECK(props(device,outputBuffer,&p));
+    auto& b=owned.emplace_back();
+    b.size=rawSize;
+    VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    ext.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+    VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    ci.size=b.size;
+    ci.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    ci.pNext=&ext;
+    VK_CHECK(vkCreateBuffer(device,&ci,nullptr,&b.handle));
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(device,b.handle,&req);
+    uint32_t types=p.memoryTypeBits & req.memoryTypeBits;
+    if(!types||req.size>p.allocationSize)throw std::runtime_error("Incompatible AHB memory");
+    VkImportAndroidHardwareBufferInfoANDROID imp{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
+    imp.buffer=outputBuffer;
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.pNext=&imp;
+    alloc.allocationSize=p.allocationSize;
+    alloc.memoryTypeIndex=std::countr_zero(types);
+    VK_CHECK(vkAllocateMemory(device,&alloc,nullptr,&b.memory));
+    VK_CHECK(vkBindBufferMemory(device,b.handle,b.memory,0));
+    return b;
+}
+#endif
+
+// The front-buffer presenter reads the latest I420 reference directly.
+// Transfer both references together so the same pair can be reused after
+// a drain or a readback. The GL fence must complete before each acquire.
+void Engine::transferOwnership(VkCommandBuffer target,bool acquire){
+    if(!sharedOutput)return;
+    VkBufferMemoryBarrier barriers[2]{};
+    for(unsigned i=0;i<2;i++){
+        auto& b=barriers[i];
+        b.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        b.buffer=decRef[i].handle;
+        b.size=VK_WHOLE_SIZE;
+        b.srcQueueFamilyIndex=acquire?VK_QUEUE_FAMILY_FOREIGN_EXT:family;
+        b.dstQueueFamilyIndex=acquire?family:VK_QUEUE_FAMILY_FOREIGN_EXT;
+        b.srcAccessMask=acquire?0:read|write|VK_ACCESS_TRANSFER_READ_BIT;
+        b.dstAccessMask=acquire?read|write|VK_ACCESS_TRANSFER_READ_BIT:0;
+    }
+    vkCmdPipelineBarrier(target,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         0,0,nullptr,2,barriers,0,nullptr);
+}
 void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName="VibeCodec";
@@ -135,6 +203,15 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
     enabled.shaderInt16=mobile && supported.features.shaderInt16;
     dci.pEnabledFeatures=&enabled;
     if(feature.timelineSemaphore)dci.pNext=&feature;
+#ifdef __ANDROID__
+    const char* extensions[]={VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
+                              VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME};
+    if(sharedOutput){
+        if(!feature.timelineSemaphore)throw std::runtime_error("Shared output requires timeline semaphores");
+        dci.enabledExtensionCount=2;
+        dci.ppEnabledExtensionNames=extensions;
+    }
+#endif
     VK_CHECK(vkCreateDevice(gpu,&dci,nullptr,&device));
     if(feature.timelineSemaphore){
         signalHost=reinterpret_cast<PFN_vkSignalSemaphore>(vkGetDeviceProcAddr(device,"vkSignalSemaphore"));
@@ -194,11 +271,16 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
         const int32_t pad=area/2;
         VkSpecializationMapEntry entry{0,0,sizeof pad};
         VkSpecializationInfo specialization{1,&entry,sizeof pad,&pad};
-        if(receiveOnly)cp.stage.pSpecializationInfo=&specialization;
+        if(receiveOnly&&!sharedOutput)cp.stage.pSpecializationInfo=&specialization;
         auto status=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&cp,nullptr,&pipes[i]);
         vkDestroyShaderModule(device,module,nullptr);
         check(status,"pipeline");
     }
+#ifdef __ANDROID__
+    if(sharedOutput){
+        for(int i=0;i<2;i++)decRef[i]=importOutput(outputBuffers[i]);
+    }else
+#endif
     for(auto& f:decRef) f=allocate(receiveOnly?2*area:rawSize,local);
     if(!receiveOnly)display=allocate(rawSize,local);
     surface=allocate(rawSize,cached);
@@ -238,7 +320,7 @@ void Engine::finish(){
 }
 void Engine::wait(VkFence completion){
 #ifdef __ANDROID__
-    constexpr int spin=1250;
+    const int spin=sharedOutput?1750:1250;
 #else
     constexpr int spin=650;
 #endif
@@ -388,15 +470,20 @@ void Engine::recordReceiver(unsigned index){
         vkCmdDispatchIndirect(target,slot.groups.handle,offset*sizeof(VkDispatchIndirectCommand));
     };
     // Exactly one of these three dispatches has non-zero dimensions.
+    transferOwnership(target,true);
     dispatch(4,0);
     dispatch(7,1);
     dispatch(9,2);
-    visibility.srcAccessMask=write;
-    visibility.dstAccessMask=read|write;
-    vkCmdPipelineBarrier(target,compute,compute,0,1,&visibility,0,nullptr,0,nullptr);
-    dispatch(11,3);
-    visibility.dstAccessMask=read|VK_ACCESS_TRANSFER_READ_BIT;
-    vkCmdPipelineBarrier(target,compute,compute|transfer,0,1,&visibility,0,nullptr,0,nullptr);
+    if(sharedOutput){
+        transferOwnership(target,false);
+    }else{
+        visibility.srcAccessMask=write;
+        visibility.dstAccessMask=read|write;
+        vkCmdPipelineBarrier(target,compute,compute,0,1,&visibility,0,nullptr,0,nullptr);
+        dispatch(11,3);
+        visibility.dstAccessMask=read|VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(target,compute,compute|transfer,0,1,&visibility,0,nullptr,0,nullptr);
+    }
     VK_CHECK(vkEndCommandBuffer(target));
 }
 void Engine::enqueue(unsigned index){
@@ -437,7 +524,7 @@ void Engine::decode(Data data,bool palette,bool intra){
         if(pending<0)enqueue(dec);
         VkDispatchIndirectCommand dims[4]{};
         dims[palette?1:intra?2:0]={tiles,1,1};
-        dims[3]={chromaGroups,1,1};
+        if(!sharedOutput)dims[3]={chromaGroups,1,1};
         std::memcpy(slots[dec].groups.host,dims,sizeof dims);
         VK_CHECK(release());
         // Pay the next submission while this picture executes. No access
@@ -459,9 +546,11 @@ void Engine::download(std::span<uint8_t> out,bool sender){
     if(out.size()!=rawSize)throw std::invalid_argument("Invalid readback size");
     begin();
     VkBufferCopy copy{0,0,rawSize};
-    vkCmdCopyBuffer(cmd,sender?encRef[enc].handle:display.handle,surface.handle,1,&copy);
+    transferOwnership(cmd,true);
+    vkCmdCopyBuffer(cmd,sender?encRef[enc].handle:(sharedOutput?decRef[dec].handle:display.handle),surface.handle,1,&copy);
+    transferOwnership(cmd,false);
     finish();
-    if(sender)interleave(Data(surface.host,rawSize),out);
+    if(sender||sharedOutput)interleave(Data(surface.host,rawSize),out);
     else std::memcpy(out.data(),surface.host,rawSize);
 }
 void interleave(Data input,std::span<uint8_t> out) {

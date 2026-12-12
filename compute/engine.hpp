@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __ANDROID__
+#include <android/hardware_buffer.h>
+#endif
 #include <vulkan/vulkan.h>
 #include <array>
 #include <cstdint>
@@ -50,6 +53,12 @@ class Engine {
     uint64_t value{};
     int pending=-1;
     Buffer allocate(size_t n,VkMemoryPropertyFlags flags,VkBufferUsageFlags extra=0);
+    bool sharedOutput=false;
+#ifdef __ANDROID__
+    AHardwareBuffer* outputBuffers[2]{};
+    Buffer importOutput(AHardwareBuffer* outputBuffer);
+#endif
+    void transferOwnership(VkCommandBuffer target,bool acquire);
     void recordReceiver(unsigned index);
     void enqueue(unsigned index);
     VkResult release();
@@ -66,8 +75,14 @@ public:
     Engine(const Engine&)=delete;
     ~Engine();
     void open(const std::filesystem::path& shaderPath,bool receiveOnly=false);
+#ifdef __ANDROID__
+    // Borrowed GPU_DATA_BUFFER BLOBs. Keep both alive through destruction.
+    // Complete the GL read before calling receive() or download() again.
+    void openFront(const std::filesystem::path& shaders,AHardwareBuffer* first,AHardwareBuffer* second);
+#endif
     Buffer upload(Data nv12);
     void update(Buffer frame,Data nv12);
+    unsigned planarIndex() const {return dec;}
     VkBuffer outputNV12() const {return display.handle;}
     Data encode(Buffer input,uint32_t intraBytes=0);
     Data palette(Buffer input);
