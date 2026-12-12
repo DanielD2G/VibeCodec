@@ -57,24 +57,28 @@ def quality(ref, prefix, vmaf):
     with tempfile.TemporaryDirectory(dir=ref.parent) as tmp:
         raw = Path(tmp) / "decoded"
         count = decode(prefix.with_suffix(".vbc"), raw)
-        if raw.stat().st_size != ref.stat().st_size:
-            raise ValueError("Different duration")
-        common = ("setparams=range=limited:colorspace=bt709:color_primaries=bt709:"
-                  "color_trc=bt709,format=yuv420p")
-        graph = (f"[0:v]{common},split[a][b];[1:v]{common},split[c][d];"
-                 "[a][c]psnr=shortest=1[p];[b][d]ssim=shortest=1[s]")
-        cmd = [*FF, "-v", "info", *RAW_IN, "-i", str(raw), *RAW_IN, "-i", str(ref)]
-        proc = subprocess.run([*cmd, "-filter_complex", graph, "-map", "[p]", "-map", "[s]",
-                               "-f", "null", "-"], capture_output=True, text=True, check=True)
-        metrics = {"reconstructed": count}
-        for metric, pattern in [("PSNR_Y", r"PSNR y:([\d.]+)"), ("SSIM_Y", r"SSIM Y:([\d.]+)")]:
-            metrics[metric] = float(re.search(pattern, proc.stderr).group(1))
-        if vmaf:
-            graph = f"[0:v]{common}[l];[1:v]{common}[r];[l][r]libvmaf=n_threads=8"
-            proc = subprocess.run([*cmd, "-filter_complex", graph, "-f", "null", "-"],
-                                  capture_output=True, text=True, check=True)
-            metrics["VMAF"] = float(re.search(r"VMAF score: ([\d.]+)", proc.stderr).group(1))
-        return metrics
+        return quality_raw(ref, raw, count, vmaf)
+
+
+def quality_raw(ref, raw, count, vmaf):
+    if raw.stat().st_size != ref.stat().st_size:
+        raise ValueError("Different duration")
+    common = ("setparams=range=limited:colorspace=bt709:color_primaries=bt709:"
+              "color_trc=bt709,format=yuv420p")
+    graph = (f"[0:v]{common},split[a][b];[1:v]{common},split[c][d];"
+             "[a][c]psnr=shortest=1[p];[b][d]ssim=shortest=1[s]")
+    cmd = [*FF, "-v", "info", *RAW_IN, "-i", str(raw), *RAW_IN, "-i", str(ref)]
+    proc = subprocess.run([*cmd, "-filter_complex", graph, "-map", "[p]", "-map", "[s]",
+                           "-f", "null", "-"], capture_output=True, text=True, check=True)
+    metrics = {"reconstructed": count}
+    for metric, pattern in [("PSNR_Y", r"PSNR y:([\d.]+)"), ("SSIM_Y", r"SSIM Y:([\d.]+)")]:
+        metrics[metric] = float(re.search(pattern, proc.stderr).group(1))
+    if vmaf:
+        graph = f"[0:v]{common}[l];[1:v]{common}[r];[l][r]libvmaf=n_threads=8"
+        proc = subprocess.run([*cmd, "-filter_complex", graph, "-f", "null", "-"],
+                              capture_output=True, text=True, check=True)
+        metrics["VMAF"] = float(re.search(r"VMAF score: ([\d.]+)", proc.stderr).group(1))
+    return metrics
 
 
 def timing(rows):

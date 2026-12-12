@@ -1,0 +1,34 @@
+#version 450
+#include "common.glsl"
+#include "cosine.glsl"
+layout(local_size_x=96) in;
+shared uint bins[16];
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    if(lane<16)bins[lane]=0;
+    int addr,stride;
+    bool valid;
+    coords(lane,addr,stride,valid);
+    ivec4 a[4];
+    for(int j=0;j<4;j++) a[j]=valid ? pixels(src[addr+j])-128 : ivec4(0);
+    cosine(a,lane);
+    // Store DC separately as the block mean, shared by every pixel.
+    if(lane%16==0){
+        uint k=uint(lane/16);
+        uint mean=uint(clamp(128+((a[0].x+8)>>4),0,255));
+        atomicOr(packet[TABLE+3u*tile()+k/4],mean<<((k%4)*8));
+        a[0].x=0;
+    }
+    uint start=64u+tile()*384u+uint(lane);
+    for(int i=0;i<4;i++){
+        ivec4 z=clamp(ivec4(log2(max(vec4(abs(a[i])),vec4(1.0)))*1.95-4.35),0,15);
+        ivec4 codes=z+mix(ivec4(0),ivec4(16),lessThan(a[i],ivec4(0)));
+        tmp[start+uint(i)*96u]=bytes(codes);
+        for(int k=0;k<4;k++)if(z[k]!=0)atomicAdd(bins[z[k]],1u);
+    }
+    barrier();
+    if(lane<16){
+        tmp[HIST+tile()*16u+lane]=bins[lane];
+        if(bins[lane]>0)atomicAdd(tmp[lane],bins[lane]);
+    }
+}

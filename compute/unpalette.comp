@@ -1,0 +1,53 @@
+#version 450
+#include "common.glsl"
+#include "palette.glsl"
+layout(local_size_x=96) in;
+void main(){
+    if(packet[0]>CAP-PAL)return;
+    uint lane=gl_LocalInvocationIndex;
+    int addr,stride,ch;
+    bool valid;
+    coordinates(int(lane),addr,stride,ch,valid);
+    if(!valid)return;
+    uint d=packet[TABLE+tile()];
+    if((d>>24)==255u) {
+        uint solid=((d>>(ch*8))&255u)*0x01010101u;
+        for(int i=0;i<4;i++)dst[addr+i*stride]=solid;
+        return;
+    }
+    uint base=PAL+(d>>16);
+    if(base+7u>PAL+packet[0])return;
+    uint hasFull=0;
+    for(uint j=1;j<=6;j++){
+        uint m=packet[base+j];
+        hasFull|=m&(m>>1)&0x55555555u;
+    }
+    uint head=hasFull!=0u?8u:7u;
+    uint pair=ch==0?d:(packet[base]>>((ch-1)*16));
+    int lo=int(pair&255u),hi=int((pair>>8)&255u);
+    uint modes=packet[base+1+lane/16];
+    uint mode=(modes>>((lane%16)*2))&3u;
+    uint x=mode==0u?0u:0xffffffffu;
+    if(mode>=2u){
+        uint off=priorWords(lane,modes);
+        for(uint j=0;j<lane/16;j++)off+=halfCount(packet[base+1+j]);
+        uint index=base+head+off/2u;
+        if(index>=PAL+packet[0])return;
+        x=packet[index]>>((off&1u)*16u);
+        if(mode==2u){
+            x&=65535u;
+            x=(x|(x<<8))&0x00ff00ffu;
+            x=(x|(x<<4))&0x0f0f0f0fu;
+            x=(x|(x<<2))&0x33333333u;
+            x=(x|(x<<1))&0x55555555u;
+            x*=3u;
+        }else if((off&1u)!=0u){
+            if(index+1>=PAL+packet[0])return;
+            x|=packet[index+1]<<16;
+        }
+    }
+    uint mid=head==8u?packet[base+7u]>>(ch*10):0u;
+    ivec4 levels=ivec4(lo,lo+(int(mid&31u)*(hi-lo)+15)/31,
+                       lo+(int((mid>>5)&31u)*(hi-lo)+15)/31,hi);
+    for(int i=0;i<4;i++)dst[addr+i*stride]=bytes(rowDecode(x>>(8*i),levels));
+}

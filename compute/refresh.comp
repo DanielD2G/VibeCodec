@@ -1,0 +1,31 @@
+#version 450
+#include "common.glsl"
+#define INVERSE
+#include "cosine.glsl"
+layout(local_size_x=96) in;
+shared int coeff[1536];
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    uint head=TABLE+3u*tile();
+    uint directory=packet[head+2u];
+    uint start=directory&131071u;
+    uint count=directory>>17;
+    for(int i=lane;i<1536;i+=96)coeff[i]=0;
+    barrier();
+    for(uint i=uint(lane);i<count;i+=96u){
+        uint val=(packet[INTRA+start+i/2u]>>((i&1u)*16u))&65535u;
+        if((val>>5)<1536u)coeff[val>>5]=((val&16u)==0u?1:-1)*DQ[val&15u];
+    }
+    barrier();
+    ivec4 a[4];
+    for(int j=0;j<4;j++)for(int i=0;i<4;i++)a[j][i]=coeff[lane*16+4*j+i];
+    if(lane%16==0){
+        uint k=uint(lane/16);
+        a[0].x=(int((packet[head+k/4u]>>((k%4)*8))&255u)-128)*16;
+    }
+    cosine(a,lane);
+    int addr,stride;
+    bool valid;
+    coords(lane,addr,stride,valid);
+    if(valid)for(int j=0;j<4;j++)dst[addr+j]=bytes(a[j]+128);
+}

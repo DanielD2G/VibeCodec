@@ -1,0 +1,331 @@
+#include "engine.hpp"
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace vbc2 {
+namespace {
+void check(VkResult status,const char* call) {
+    if(status!=VK_SUCCESS) throw std::runtime_error(std::string(call)+" Vulkan status "+std::to_string(status));
+}
+#define VK_CHECK(expr) check((expr),#expr)
+constexpr uint32_t local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+constexpr uint32_t cpu=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+constexpr uint32_t cached=cpu|VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+constexpr unsigned conversionGroups=(area/4+area/16+255)/256;
+constexpr auto compute=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
+constexpr auto read=VK_ACCESS_SHADER_READ_BIT;
+constexpr auto write=VK_ACCESS_SHADER_WRITE_BIT;
+}
+Engine::~Engine(){
+    if(device){
+        vkDeviceWaitIdle(device);
+        for(auto& b:owned){
+            if(b.host) vkUnmapMemory(device,b.memory);
+            vkDestroyBuffer(device,b.handle,nullptr);
+            vkFreeMemory(device,b.memory,nullptr);
+        }
+        for(auto pipe:pipes)vkDestroyPipeline(device,pipe,nullptr);
+        vkDestroyPipelineLayout(device,layout,nullptr);
+        vkDestroyDescriptorPool(device,descriptors,nullptr);
+        vkDestroyDescriptorSetLayout(device,bindings,nullptr);
+        vkDestroyFence(device,fence,nullptr);
+        vkDestroyCommandPool(device,pool,nullptr);
+        vkDestroyDevice(device,nullptr);
+    }
+    if(instance)vkDestroyInstance(instance,nullptr);
+}
+Buffer Engine::allocate(size_t n,VkMemoryPropertyFlags flags){
+    auto& b=owned.emplace_back();
+    b.size=n;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size=n;
+    info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VK_CHECK(vkCreateBuffer(device,&info,nullptr,&b.handle));
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(device,b.handle,&req);
+    uint32_t i=0;
+    while(i<memory.memoryTypeCount && (!(req.memoryTypeBits & (1u<<i)) ||
+          (memory.memoryTypes[i].propertyFlags&flags)!=flags)) ++i;
+    if(i==memory.memoryTypeCount && flags==cached){
+        i=0;
+        while(i<memory.memoryTypeCount && (!(req.memoryTypeBits & (1u<<i)) ||
+              (memory.memoryTypes[i].propertyFlags&cpu)!=cpu)) ++i;
+    }
+    if(i==memory.memoryTypeCount)throw std::runtime_error("Required Vulkan memory type unavailable");
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.allocationSize=req.size;
+    alloc.memoryTypeIndex=i;
+    VK_CHECK(vkAllocateMemory(device,&alloc,nullptr,&b.memory));
+    VK_CHECK(vkBindBufferMemory(device,b.handle,b.memory,0));
+    if(flags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT){
+        void* ptr=nullptr;
+        VK_CHECK(vkMapMemory(device,b.memory,0,n,0,&ptr));
+        b.host=static_cast<uint8_t*>(ptr);
+    }
+    return b;
+}
+void Engine::open(const std::filesystem::path& path,bool receiveOnly){
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName="VibeCodec";
+    app.apiVersion=VK_API_VERSION_1_1;
+    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ici.pApplicationInfo=&app;
+    VK_CHECK(vkCreateInstance(&ici,nullptr,&instance));
+    uint32_t n=0;
+    VK_CHECK(vkEnumeratePhysicalDevices(instance,&n,nullptr));
+    std::vector<VkPhysicalDevice> devices(n);
+    VK_CHECK(vkEnumeratePhysicalDevices(instance,&n,devices.data()));
+    for(auto candidate:devices) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(candidate,&props);
+#ifdef _WIN32
+        if(props.vendorID!=0x10de)continue;
+#endif
+        if(props.limits.maxPerStageDescriptorStorageBuffers<6 || props.limits.maxDescriptorSetStorageBuffers<6 ||
+           props.limits.maxComputeWorkGroupInvocations<256 || props.limits.maxComputeWorkGroupSize[0]<256)continue;
+        std::cerr<<"Vulkan "<<props.deviceName<<"\n";
+        gpu=candidate;
+        break;
+    }
+    if(!gpu)throw std::runtime_error("No suitable Vulkan device");
+    vkGetPhysicalDeviceMemoryProperties(gpu,&memory);
+    vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,nullptr);
+    std::vector<VkQueueFamilyProperties> families(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,families.data());
+    while(family<n && !(families[family].queueFlags&VK_QUEUE_COMPUTE_BIT))++family;
+    if(family==n) throw std::runtime_error("No compute queue");
+    std::cerr<<"Compute family "<<family<<"\n";
+    float priority=1;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueCount=1; qci.queueFamilyIndex=family; qci.pQueuePriorities=&priority;
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.queueCreateInfoCount=1; dci.pQueueCreateInfos=&qci;
+    VK_CHECK(vkCreateDevice(gpu,&dci,nullptr,&device));
+    vkGetDeviceQueue(device,family,0,&queue);
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VK_CHECK(vkCreateFence(device,&fi,nullptr,&fence));
+    VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pci.queueFamilyIndex=family;
+    pci.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    VK_CHECK(vkCreateCommandPool(device,&pci,nullptr,&pool));
+    VkCommandBufferAllocateInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cbi.commandPool=pool; cbi.commandBufferCount=1;
+    VK_CHECK(vkAllocateCommandBuffers(device,&cbi,&cmd));
+    VkDescriptorSetLayoutBinding slots[6]{};
+    for(unsigned i=0;i<6;i++)slots[i]={i,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount=6; li.pBindings=slots;
+    VK_CHECK(vkCreateDescriptorSetLayout(device,&li,nullptr,&bindings));
+    VkDescriptorPoolSize count{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6};
+    VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    di.maxSets=1; di.poolSizeCount=1; di.pPoolSizes=&count;
+    VK_CHECK(vkCreateDescriptorPool(device,&di,nullptr,&descriptors));
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool=descriptors; ai.descriptorSetCount=1; ai.pSetLayouts=&bindings;
+    VK_CHECK(vkAllocateDescriptorSets(device,&ai,&set));
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount=1; pi.pSetLayouts=&bindings;
+    VK_CHECK(vkCreatePipelineLayout(device,&pi,nullptr,&layout));
+    const char* names[]={"search","analyze","threshold","pack","restore","refine","palette","unpalette","intra","refresh","nv12in","nv12out"};
+    for(unsigned i=0;i<pipes.size();i++){
+        if(receiveOnly&&i!=4&&i!=7&&i!=9&&i!=11)continue;
+        std::ifstream file(path/(std::string(names[i])+".spv"),std::ios::binary|std::ios::ate);
+        std::streamoff size=file.tellg();
+        if(size<=0||size%4||size>1048576)throw std::runtime_error(std::string("Bad shader ")+names[i]);
+        std::vector<uint32_t> code(size/4);
+        if(!file.seekg(0).read(reinterpret_cast<char*>(code.data()),size)) throw std::runtime_error("Read shader");
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mi.codeSize=size; mi.pCode=code.data();
+        VkShaderModule module{};
+        VK_CHECK(vkCreateShaderModule(device,&mi,nullptr,&module));
+        VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;
+        cp.stage.module=module; cp.stage.pName="main"; cp.layout=layout;
+        auto status=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&cp,nullptr,&pipes[i]);
+        vkDestroyShaderModule(device,module,nullptr);
+        check(status,"pipeline");
+    }
+    for(auto& f:decRef) f=allocate(rawSize,local);
+    display=allocate(rawSize,local);
+    surface=allocate(rawSize,cached);
+    static_assert(paletteCapacity>=capacity);
+    received=allocate(intraCapacity,local|cpu);
+    if(receiveOnly){scratch=allocate(256,local);return;}
+    for(auto& f:encRef) f=allocate(rawSize,local);
+    work=allocate(rawSize,local);
+    packet=allocate(intraCapacity,local);
+    readback=allocate(intraCapacity,cached);
+    scratch=allocate(4*(64+tiles*400),local);
+}
+void Engine::begin(){
+    VK_CHECK(vkResetCommandBuffer(cmd,0));
+    VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    info.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_CHECK(vkBeginCommandBuffer(cmd,&info));
+}
+void Engine::barrier(VkPipelineStageFlags src,VkAccessFlags writes,VkPipelineStageFlags dst,VkAccessFlags reads){
+    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    b.srcAccessMask=writes; b.dstAccessMask=reads;
+    vkCmdPipelineBarrier(cmd,src,dst,0,1,&b,0,nullptr,0,nullptr);
+}
+void Engine::finish(){
+    barrier(compute|transfer,write|VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT|compute|transfer,
+            VK_ACCESS_HOST_READ_BIT|read|VK_ACCESS_TRANSFER_READ_BIT);
+    VK_CHECK(vkEndCommandBuffer(cmd));
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
+    VK_CHECK(vkResetFences(device,1,&fence));
+    VK_CHECK(vkQueueSubmit(queue,1,&submit,fence));
+#ifdef _WIN32
+    // Cap active waiting. A long GPU queue must yield the CPU.
+    auto until=std::chrono::steady_clock::now()+std::chrono::microseconds(650);
+    do{
+        auto status=vkGetFenceStatus(device,fence);
+        if(status==VK_SUCCESS)return;
+        if(status!=VK_NOT_READY)check(status,"poll GPU");
+    }while(std::chrono::steady_clock::now()<until);
+#endif
+    VK_CHECK(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000));
+}
+void Engine::bind(const std::array<Buffer,6>& buffers){
+    VkDescriptorBufferInfo infos[6]{};
+    VkWriteDescriptorSet writes[6]{};
+    for(unsigned i=0;i<6;i++){
+        infos[i]={buffers[i].handle,0,buffers[i].size};
+        writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet=set; writes[i].dstBinding=i; writes[i].descriptorCount=1;
+        writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[i].pBufferInfo=&infos[i];
+    }
+    vkUpdateDescriptorSets(device,6,writes,0,nullptr);
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
+}
+void Engine::stage(unsigned pass,uint32_t count){
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipes[pass]);
+    vkCmdDispatch(cmd,count,1,1);
+    barrier(compute,write,compute|transfer,read|write|VK_ACCESS_TRANSFER_READ_BIT);
+}
+void Engine::update(Buffer b,Data data){
+    if(data.size()!=rawSize||b.size!=rawSize||!b.host)throw std::invalid_argument("Expected full NV12 surface");
+    std::memcpy(b.host,data.data(),rawSize);
+}
+Buffer Engine::upload(Data data){
+    auto frame=allocate(rawSize,local|cpu);
+    update(frame,data);
+    return frame;
+}
+Data Engine::encode(Buffer input,uint32_t intraBytes){
+    if(intraBytes && (intraBytes<4*(intraPrefix+tiles)||intraBytes>intraCapacity))
+        throw std::invalid_argument("Invalid intra budget");
+    begin();
+    bind({work,encRef[enc],encRef[1-enc],packet,scratch,input});
+    stage(10,conversionGroups);
+    if(intraBytes){
+        vkCmdFillBuffer(cmd,packet.handle,0,12,0);
+        vkCmdFillBuffer(cmd,packet.handle,12,4,intraBytes/4-intraPrefix);
+        vkCmdFillBuffer(cmd,packet.handle,16,12*tiles,0);
+    }else vkCmdFillBuffer(cmd,packet.handle,0,16,0);
+    vkCmdFillBuffer(cmd,scratch.handle,0,256,0);
+    barrier(transfer,VK_ACCESS_TRANSFER_WRITE_BIT,compute,read|write);
+    if(intraBytes)stage(8,tiles);
+    else { stage(0,tiles); stage(5,tiles); stage(1,tiles); }
+    stage(2,1); stage(3,tiles);
+    VkBufferCopy copy{0,0,intraBytes ? intraBytes : capacity};
+    vkCmdCopyBuffer(cmd,packet.handle,readback.handle,1,&copy);
+    stage(intraBytes?9:4,tiles);
+    finish();
+    enc=1-enc;
+    uint32_t words;
+    std::memcpy(&words,readback.host,4);
+    if(words>(intraBytes?intraBytes/4-intraPrefix:maxWords))throw std::runtime_error("Token overflow");
+    return {readback.host,((intraBytes?intraPrefix:prefix)+words)*4};
+}
+Data Engine::palette(Buffer input){
+    begin();
+    bind({work,encRef[enc],encRef[1-enc],packet,scratch,input});
+    stage(10,conversionGroups);
+    vkCmdFillBuffer(cmd,packet.handle,0,16,0);
+    barrier(transfer,VK_ACCESS_TRANSFER_WRITE_BIT,compute,read|write);
+    stage(6,tiles);
+    VkBufferCopy copy{0,0,paletteCapacity};
+    vkCmdCopyBuffer(cmd,packet.handle,readback.handle,1,&copy);
+    stage(7,tiles);
+    finish();
+    uint32_t words;
+    std::memcpy(&words,readback.host,4);
+    if(words>paletteCapacity/4-palettePrefix)return {};
+    enc=1-enc;
+    return {readback.host,(palettePrefix+words)*4};
+}
+void Engine::validate(Data data,bool palette,bool intra){
+    auto word=[&](size_t i){uint32_t x;std::memcpy(&x,data.data()+i*4,4);return x;};
+    if(intra){
+        if(data.size()<4*intraPrefix||data.size()>intraCapacity||data.size()%4||
+           word(0)!=data.size()/4-intraPrefix)throw std::runtime_error("Bad intra size");
+        for(unsigned i=0;i<tiles;i++){
+            uint32_t h=word(6+3*i);
+            if((h>>17)>1536||(h&131071)+((h>>17)+1)/2>word(0))throw std::runtime_error("Bad intra tile");
+        }
+        return;
+    }
+    if(palette){
+        if(data.size()<4*palettePrefix||data.size()>paletteCapacity||data.size()%4||
+           word(0)!=data.size()/4-palettePrefix)throw std::runtime_error("Bad palette size");
+        for(unsigned i=0;i<tiles;i++){
+            uint32_t d=word(4+i);
+            if((d>>24)==255)continue;
+            unsigned start=d>>16;
+            if(start+7>word(0))throw std::runtime_error("Bad palette offset");
+            unsigned n=0,extra=0;
+            for(unsigned j=1;j<=6;j++){
+                uint32_t m=word(palettePrefix+start+j),high=m&0xaaaaaaaau;
+                n+=std::popcount(high)+std::popcount(high&(m<<1));
+                extra|=high&(m<<1);
+            }
+            if(start+7+(extra!=0)+(n+1)/2>word(0))throw std::runtime_error("Bad palette masks");
+        }
+        return;
+    }
+    if(data.size()<4*prefix||data.size()>capacity||data.size()%4)throw std::runtime_error("Bad motion frame length");
+    if((word(0)+prefix)*4!=data.size()||word(0)>maxWords)throw std::runtime_error("Bad token count");
+    for(unsigned i=0;i<tiles;i++){
+        uint32_t h=word(5+2*i);
+        if((h>>16)>1536||(h&65535)+((h>>16)+1)/2>word(0))throw std::runtime_error("Bad tile bounds");
+        auto m=word(4+2*i);
+        if(std::abs(int(int16_t(m)))>192||std::abs(int(int16_t(m>>16)))>192)throw std::runtime_error("Bad motion vector");
+    }
+}
+void Engine::decode(Data data,bool palette,bool intra){
+    validate(data,palette,intra);
+    std::memcpy(received.host,data.data(),data.size());
+    begin();
+    bind({surface,decRef[dec],decRef[1-dec],received,scratch,display});
+    stage(palette?7:(intra?9:4),tiles);
+    stage(11,conversionGroups);
+    finish();
+    dec=1-dec;
+}
+void Engine::download(std::span<uint8_t> out,bool sender){
+    if(out.size()!=rawSize)throw std::invalid_argument("Invalid readback size");
+    begin();
+    VkBufferCopy copy{0,0,rawSize};
+    vkCmdCopyBuffer(cmd,sender?encRef[enc].handle:display.handle,surface.handle,1,&copy);
+    finish();
+    if(sender)interleave(Data(surface.host,rawSize),out);
+    else std::memcpy(out.data(),surface.host,rawSize);
+}
+void interleave(Data input,std::span<uint8_t> out) {
+    std::memcpy(out.data(),input.data(),area);
+    for(size_t i=0;i<area/4;i++){
+        out[area+2*i]=input[area+i]; out[area+2*i+1]=input[area+area/4+i];
+    }
+}
+} // namespace vbc2

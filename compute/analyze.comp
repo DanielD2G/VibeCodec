@@ -1,0 +1,31 @@
+#version 450
+#include "common.glsl"
+layout(local_size_x=96) in;
+shared uint bins[16];
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    if(lane<16)bins[lane]=0u;
+    barrier();
+    ivec2 p,mv;
+    int w,h,base;
+    block(lane,p,w,h,base,mv);
+    ivec4 v[4];
+    for(int i=0;i<4;i++){
+        ivec2 q=p+ivec2(0,i);
+        v[i]=p.y<h ? pixels(src[(base+q.y*w+q.x)>>2])-interp(q,mv,w,h,base) : ivec4(0);
+    }
+    transform(v[0],v[1],v[2],v[3]);
+    uint start=64u+tile()*384u+uint(lane);
+    for(int i=0;i<4;i++){
+        // Logarithmic magnitude levels and a dead zone around zero.
+        ivec4 z=clamp(ivec4(log2(max(vec4(abs(v[i])),vec4(1.0)))*1.78-3.46),0,15);
+        uvec4 codes=uvec4(z+mix(ivec4(0),ivec4(16),lessThan(v[i],ivec4(0))));
+        tmp[start+uint(i)*96u]=bytes(ivec4(codes));
+        for(int k=0;k<4;k++) if(z[k]!=0) atomicAdd(bins[z[k]],1u);
+    }
+    barrier();
+    if(lane<16){
+        tmp[HIST+tile()*16u+lane]=bins[lane];
+        if(bins[lane]>0)atomicAdd(tmp[lane],bins[lane]);
+    }
+}

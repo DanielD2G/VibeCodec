@@ -1,0 +1,86 @@
+#version 450
+#include "common.glsl"
+#include "palette.glsl"
+layout(local_size_x=96) in;
+shared uint low[3],high[3],modes[6],payload[96];
+shared uint base;
+shared uint stats[12],colors[3];
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    if(lane<3){low[lane]=255;high[lane]=0;}
+    if(lane<6)modes[lane]=0;
+    if(lane<12)stats[lane]=0;
+    payload[lane]=0;
+    int addr,stride,ch;
+    bool valid;
+    coordinates(int(lane),addr,stride,ch,valid);
+    ivec4 v[4];
+    int lo=255,hi=0;
+    for(int i=0;i<4;i++){
+        v[i]=valid?pixels(src[addr+i*stride]):ivec4(0);
+        lo=min(lo,min(min(v[i].x,v[i].y),min(v[i].z,v[i].w)));
+        hi=max(hi,max(max(v[i].x,v[i].y),max(v[i].z,v[i].w)));
+    }
+    barrier();
+    if(valid){atomicMin(low[ch],uint(lo));atomicMax(high[ch],uint(hi));}
+    barrier();
+    if(low[0]==high[0] && low[1]==high[1] && low[2]==high[2]){
+        if(lane==0)packet[TABLE+tile()]=0xff000000u|low[0]|(low[1]<<8)|(low[2]<<16);
+        return;
+    }
+    int mn=int(low[ch]),range=int(high[ch])-mn;
+    uint full=0,mask=0;
+    if(valid && range>0){
+        for(int i=0;i<4;i++){
+            uvec4 q=uvec4(((v[i]-mn)*3+range/2)/range);
+            // The high part accumulates a sum, the low 11 bits a sample count.
+            for(int j=0;j<4;j++)atomicAdd(stats[ch*4+int(q[j])],(uint(v[i][j])<<11)+1u);
+            uint b=q.x|(q.y<<2)|(q.z<<4)|(q.w<<6);
+            full|=b<<(8*i);
+            mask|=((q.x>>1)|((q.y>>1)<<1)|((q.z>>1)<<2)|((q.w>>1)<<3))<<(4*i);
+        }
+    }
+    uint mode=full==0u?0u:(full==0xffffffffu?1u:(((full^(full>>1))&0x55555555u)==0u?2u:3u));
+    atomicOr(modes[lane/16],mode<<((lane%16)*2));
+    barrier();
+    if(lane<3){
+        uint mid=0;
+        uint first=stats[4*lane],last=stats[4*lane+3];
+        uint n0=first&2047u,n3=last&2047u;
+        // Preserve luminance extrema for thin edges, average chroma inside each bin.
+        if(lane!=0 && n0>0)low[lane]=((first>>11)+n0/2)/n0;
+        if(lane!=0 && n3>0)high[lane]=((last>>11)+n3/2)/n3;
+        for(uint j=1;j<3;j++){
+            uint s=stats[lane*4+j],n=s&2047u;
+            uint r=max(1u,high[lane]-low[lane]);
+            uint avg=n!=0?((s>>11)+n/2)/n:low[lane]+(j*r+1)/3;
+            mid|=(((avg-low[lane])*31u+r/2u)/r)<<((j-1)*5);
+        }
+        colors[lane]=mid;
+    }
+    uint off=priorWords(lane,modes[lane/16]);
+    uint words=0,hasFull=0;
+    for(uint i=0;i<6;i++){
+        uint n=halfCount(modes[i]);
+        hasFull|=modes[i]&(modes[i]>>1)&0x55555555u;
+        if(i<lane/16)off+=n;
+        words+=n;
+    }
+    words=(words+1u)/2u;
+    uint head=hasFull!=0u?8u:7u;
+    if(lane==0)base=atomicAdd(packet[0],head+words);
+    if(mode>=2u){
+        uint x=mode==2u?mask:full;
+        atomicOr(payload[off>>1],x<<((off&1u)*16u));
+        if(mode==3u && (off&1u)!=0)atomicOr(payload[(off>>1)+1],x>>16);
+    }
+    barrier();
+    if(PAL+base+head+words>CAP)return;
+    if(lane==0){
+        packet[TABLE+tile()]=(base<<16)|low[0]|(high[0]<<8);
+        packet[PAL+base]=low[1]|(high[1]<<8)|(low[2]<<16)|(high[2]<<24);
+        if(head==8)packet[PAL+base+7u]=colors[0]|(colors[1]<<10)|(colors[2]<<20);
+    }
+    if(lane<6)packet[PAL+base+1u+lane]=modes[lane];
+    if(lane<words)packet[PAL+base+head+lane]=payload[lane];
+}

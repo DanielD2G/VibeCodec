@@ -1,0 +1,45 @@
+#version 450
+#include "common.glsl"
+layout(local_size_x=64) in;
+shared uint best;
+shared ivec2 center;
+int errorAt(ivec2 mv,int stride){
+    int sad=0;
+    for(int i=0;i<16;i++) {
+        ivec2 xy=origin()+ivec2(2+((i*7)&27),1+((i*13)&29));
+        xy.y=min(xy.y,H-1);
+        int pos=xy.y*W+xy.x;
+        int a=int((src[pos>>2]>>((pos&3)*8))&255u);
+        ivec2 p=xy+(mv>>2);
+        int b=getRef(p,W,H,0);
+        if(stride==1) {
+            ivec2 f=mv&3;
+            int r=getRef(p+ivec2(1,0),W,H,0);
+            int u=getRef(p+ivec2(0,1),W,H,0);
+            int v=getRef(p+ivec2(1,1),W,H,0);
+            b=(((4-f.x)*b+f.x*r)*(4-f.y)+((4-f.x)*u+f.x*v)*f.y+8)>>4;
+        }
+        sad+=abs(a-b);
+    }
+    return sad;
+}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    if(lane==0){best=0xffffffffu;center=ivec2(0);}
+    barrier();
+    ivec2 grid=ivec2(lane%8,lane/8)-3;
+    for(int stepSize=16;stepSize>0;stepSize>>=2){
+        ivec2 mv=center+grid*stepSize;
+        int cost=errorAt(mv,stepSize);
+        uint rank=uint(cost*128+abs(mv.x)+abs(mv.y));
+        atomicMin(best,(rank<<8)|lane);
+        barrier();
+        if(lane==0) {
+            int win=int(best&63u);
+            center+=(ivec2(win%8,win/8)-3)*stepSize;
+            best=0xffffffffu;
+        }
+        barrier();
+    }
+    if(lane==0)tmp[64u+tile()]=(uint(center.x)&65535u)|(uint(center.y)<<16);
+}

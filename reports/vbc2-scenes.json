@@ -1,0 +1,405 @@
+{
+  "seconds_per_run": 3,
+  "runs": 1,
+  "image_sha256": "50837e414bbd4af1b211bc73f10a75fd515172ccc0b8036718825ca6ea983640",
+  "scenes": {
+    "mixed": {
+      "encode": {
+        "samples": 495,
+        "mean_ms": 0.87204,
+        "p50_ms": 0.7177,
+        "p95_ms": 1.5071,
+        "p99_ms": 1.8498,
+        "max_ms": 2.5473,
+        "sub_ms": 342,
+        "sub_ms_percent": 69.091,
+        "over_period": 0
+      },
+      "decode": {
+        "samples": 495,
+        "mean_ms": 0.89827,
+        "p50_ms": 1.1566,
+        "p95_ms": 1.4934,
+        "p99_ms": 2.8586,
+        "max_ms": 3.6117,
+        "sub_ms": 194,
+        "sub_ms_percent": 39.192,
+        "over_period": 0
+      },
+      "total": {
+        "samples": 495,
+        "mean_ms": 1.77031,
+        "p50_ms": 1.7835,
+        "p95_ms": 2.8828,
+        "p99_ms": 3.5326,
+        "max_ms": 4.384,
+        "sub_ms": 68,
+        "sub_ms_percent": 13.737,
+        "over_period": 0
+      },
+      "legs": [
+        {
+          "samples": 495,
+          "mean_ms": 1.77031,
+          "p50_ms": 1.7835,
+          "p95_ms": 2.8828,
+          "p99_ms": 3.5326,
+          "max_ms": 4.384,
+          "sub_ms": 68,
+          "sub_ms_percent": 13.737,
+          "over_period": 0
+        }
+      ],
+      "modes": {
+        "motion": {
+          "samples": 492,
+          "mean_ms": 1.7691,
+          "p50_ms": 1.782,
+          "p95_ms": 2.8828,
+          "p99_ms": 3.5326,
+          "max_ms": 4.384,
+          "sub_ms": 67,
+          "sub_ms_percent": 13.618,
+          "over_period": 0
+        },
+        "intra": {
+          "samples": 3,
+          "mean_ms": 1.9692,
+          "p50_ms": 2.6597,
+          "p95_ms": 2.6994,
+          "p99_ms": 2.6994,
+          "max_ms": 2.6994,
+          "sub_ms": 1,
+          "sub_ms_percent": 33.333,
+          "over_period": 0
+        }
+      },
+      "missed": 0,
+      "max_record_B": 353648,
+      "video_Mbps": 204.5658,
+      "peak_video_Mbit_165ticks": 204.57328,
+      "peak_wire_model_Mbit_165ticks": 276.82232,
+      "clip_sha256": "4e4ba060df18ae6b413e463277355b115027723a473535d526291d5ed9b88329",
+      "reconstructed": 165,
+      "PSNR_Y": 44.569781,
+      "SSIM_Y": 0.980784,
+      "VMAF": 98.26997
+    },
+    "zoom": {
+      "encode": {
+        "samples": 495,
+        "mean_ms": 0.48156,
+        "p50_ms": 0.4809,
+        "p95_ms": 0.5822,
+        "p99_ms": 0.6874,
+        "max_ms": 1.1456,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "decode": {
+        "samples": 495,
+        "mean_ms": 0.12416,
+        "p50_ms": 0.1023,
+        "p95_ms": 0.3194,
+        "p99_ms": 0.3865,
+        "max_ms": 1.6063,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "total": {
+        "samples": 495,
+        "mean_ms": 0.60572,
+        "p50_ms": 0.5908,
+        "p95_ms": 0.7739,
+        "p99_ms": 0.9693,
+        "max_ms": 2.2097,
+        "sub_ms": 491,
+        "sub_ms_percent": 99.192,
+        "over_period": 0
+      },
+      "legs": [
+        {
+          "samples": 495,
+          "mean_ms": 0.60572,
+          "p50_ms": 0.5908,
+          "p95_ms": 0.7739,
+          "p99_ms": 0.9693,
+          "max_ms": 2.2097,
+          "sub_ms": 491,
+          "sub_ms_percent": 99.192,
+          "over_period": 0
+        }
+      ],
+      "modes": {
+        "motion": {
+          "samples": 492,
+          "mean_ms": 0.60582,
+          "p50_ms": 0.5906,
+          "p95_ms": 0.7739,
+          "p99_ms": 0.9693,
+          "max_ms": 2.2097,
+          "sub_ms": 488,
+          "sub_ms_percent": 99.187,
+          "over_period": 0
+        },
+        "intra": {
+          "samples": 3,
+          "mean_ms": 0.5883,
+          "p50_ms": 0.721,
+          "p95_ms": 0.7218,
+          "p99_ms": 0.7218,
+          "max_ms": 0.7218,
+          "sub_ms": 3,
+          "sub_ms_percent": 100.0,
+          "over_period": 0
+        }
+      },
+      "missed": 0,
+      "max_record_B": 353644,
+      "video_Mbps": 204.5389,
+      "peak_video_Mbit_165ticks": 204.547808,
+      "peak_wire_model_Mbit_165ticks": 276.724144,
+      "clip_sha256": "33601d62f8e1e6c5c0114fcb0c912396fdbe5bcac3426385617e46b49e3c26cf",
+      "reconstructed": 165,
+      "PSNR_Y": 44.117105,
+      "SSIM_Y": 0.978461,
+      "VMAF": 99.704831
+    },
+    "pan": {
+      "encode": {
+        "samples": 495,
+        "mean_ms": 0.47937,
+        "p50_ms": 0.4662,
+        "p95_ms": 0.6497,
+        "p99_ms": 0.7487,
+        "max_ms": 1.7427,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "decode": {
+        "samples": 495,
+        "mean_ms": 0.11594,
+        "p50_ms": 0.1013,
+        "p95_ms": 0.211,
+        "p99_ms": 0.3836,
+        "max_ms": 0.6013,
+        "sub_ms": 495,
+        "sub_ms_percent": 100.0,
+        "over_period": 0
+      },
+      "total": {
+        "samples": 495,
+        "mean_ms": 0.59531,
+        "p50_ms": 0.5623,
+        "p95_ms": 0.838,
+        "p99_ms": 1.0129,
+        "max_ms": 1.9138,
+        "sub_ms": 490,
+        "sub_ms_percent": 98.99,
+        "over_period": 0
+      },
+      "legs": [
+        {
+          "samples": 495,
+          "mean_ms": 0.59531,
+          "p50_ms": 0.5623,
+          "p95_ms": 0.838,
+          "p99_ms": 1.0129,
+          "max_ms": 1.9138,
+          "sub_ms": 490,
+          "sub_ms_percent": 98.99,
+          "over_period": 0
+        }
+      ],
+      "modes": {
+        "motion": {
+          "samples": 492,
+          "mean_ms": 0.59509,
+          "p50_ms": 0.5623,
+          "p95_ms": 0.838,
+          "p99_ms": 1.0129,
+          "max_ms": 1.9138,
+          "sub_ms": 487,
+          "sub_ms_percent": 98.984,
+          "over_period": 0
+        },
+        "intra": {
+          "samples": 3,
+          "mean_ms": 0.63117,
+          "p50_ms": 0.7292,
+          "p95_ms": 0.7332,
+          "p99_ms": 0.7332,
+          "max_ms": 0.7332,
+          "sub_ms": 3,
+          "sub_ms_percent": 100.0,
+          "over_period": 0
+        }
+      },
+      "missed": 0,
+      "max_record_B": 353840,
+      "video_Mbps": 204.7116,
+      "peak_video_Mbit_165ticks": 204.767392,
+      "peak_wire_model_Mbit_165ticks": 276.920496,
+      "clip_sha256": "aede2a6b233d211d230ba6427d464e47acf1112bbb42d735d12cc884bd47a70d",
+      "reconstructed": 165,
+      "PSNR_Y": 46.106037,
+      "SSIM_Y": 0.987384,
+      "VMAF": 99.849675
+    },
+    "pattern": {
+      "encode": {
+        "samples": 495,
+        "mean_ms": 0.17793,
+        "p50_ms": 0.1807,
+        "p95_ms": 0.2703,
+        "p99_ms": 0.3804,
+        "max_ms": 0.5521,
+        "sub_ms": 495,
+        "sub_ms_percent": 100.0,
+        "over_period": 0
+      },
+      "decode": {
+        "samples": 495,
+        "mean_ms": 0.14776,
+        "p50_ms": 0.1342,
+        "p95_ms": 0.1801,
+        "p99_ms": 0.396,
+        "max_ms": 1.6395,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "total": {
+        "samples": 495,
+        "mean_ms": 0.32569,
+        "p50_ms": 0.315,
+        "p95_ms": 0.459,
+        "p99_ms": 0.595,
+        "max_ms": 1.7802,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "legs": [
+        {
+          "samples": 495,
+          "mean_ms": 0.32569,
+          "p50_ms": 0.315,
+          "p95_ms": 0.459,
+          "p99_ms": 0.595,
+          "max_ms": 1.7802,
+          "sub_ms": 494,
+          "sub_ms_percent": 99.798,
+          "over_period": 0
+        }
+      ],
+      "modes": {
+        "palette": {
+          "samples": 495,
+          "mean_ms": 0.32569,
+          "p50_ms": 0.315,
+          "p95_ms": 0.459,
+          "p99_ms": 0.595,
+          "max_ms": 1.7802,
+          "sub_ms": 494,
+          "sub_ms_percent": 99.798,
+          "over_period": 0
+        }
+      },
+      "missed": 0,
+      "max_record_B": 166864,
+      "video_Mbps": 215.5273,
+      "peak_video_Mbit_165ticks": 215.527264,
+      "peak_wire_model_Mbit_165ticks": 290.149712,
+      "clip_sha256": "638340fa85cd7625673830aed4828268acf52c2a9632dd5af8150c0ef419f14c",
+      "reconstructed": 165,
+      "PSNR_Y": 46.571295,
+      "SSIM_Y": 0.998331,
+      "VMAF": 98.220419
+    },
+    "noise": {
+      "encode": {
+        "samples": 495,
+        "mean_ms": 0.48852,
+        "p50_ms": 0.4908,
+        "p95_ms": 0.5783,
+        "p99_ms": 0.7218,
+        "max_ms": 1.0422,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "decode": {
+        "samples": 495,
+        "mean_ms": 0.1215,
+        "p50_ms": 0.1026,
+        "p95_ms": 0.3106,
+        "p99_ms": 0.3934,
+        "max_ms": 1.5463,
+        "sub_ms": 494,
+        "sub_ms_percent": 99.798,
+        "over_period": 0
+      },
+      "total": {
+        "samples": 495,
+        "mean_ms": 0.61002,
+        "p50_ms": 0.5933,
+        "p95_ms": 0.7624,
+        "p99_ms": 0.9898,
+        "max_ms": 2.1101,
+        "sub_ms": 491,
+        "sub_ms_percent": 99.192,
+        "over_period": 0
+      },
+      "legs": [
+        {
+          "samples": 495,
+          "mean_ms": 0.61002,
+          "p50_ms": 0.5933,
+          "p95_ms": 0.7624,
+          "p99_ms": 0.9898,
+          "max_ms": 2.1101,
+          "sub_ms": 491,
+          "sub_ms_percent": 99.192,
+          "over_period": 0
+        }
+      ],
+      "modes": {
+        "motion": {
+          "samples": 494,
+          "mean_ms": 0.61064,
+          "p50_ms": 0.5933,
+          "p95_ms": 0.7624,
+          "p99_ms": 0.9898,
+          "max_ms": 2.1101,
+          "sub_ms": 490,
+          "sub_ms_percent": 99.19,
+          "over_period": 0
+        },
+        "intra": {
+          "samples": 1,
+          "mean_ms": 0.3048,
+          "p50_ms": 0.3048,
+          "p95_ms": 0.3048,
+          "p99_ms": 0.3048,
+          "max_ms": 0.3048,
+          "sub_ms": 1,
+          "sub_ms_percent": 100.0,
+          "over_period": 0
+        }
+      },
+      "missed": 0,
+      "max_record_B": 354368,
+      "video_Mbps": 203.7264,
+      "peak_video_Mbit_165ticks": 204.802432,
+      "peak_wire_model_Mbit_165ticks": 277.0064,
+      "clip_sha256": "4feadb354ed6bef70b2b7034cb3772284bf025ba6a29dfa6f75c6175889dbc53",
+      "reconstructed": 165,
+      "PSNR_Y": 18.105564,
+      "SSIM_Y": 0.112573
+    }
+  }
+}

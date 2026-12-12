@@ -1,0 +1,15 @@
+#version 450
+#include "common.glsl"
+layout(local_size_x=1) in;
+void main(){
+    uint left=2u*(packet[3]==0u?WORDS:packet[3])-TILES;
+    uint cutoff=0;
+    for(int i=15;i>0;i--){
+        if(tmp[i]>left){cutoff=uint(i);break;}
+        left-=tmp[i];
+    }
+    tmp[16]=cutoff;
+    tmp[17]=left;
+    packet[1]=cutoff;
+    packet[2]=tmp[13]+tmp[14]+tmp[15];
+}

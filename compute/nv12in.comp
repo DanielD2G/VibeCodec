@@ -1,0 +1,15 @@
+#version 450
+layout(local_size_x=256) in;
+layout(set=0,binding=5,std430) readonly buffer NV12 { uint nv12[]; };
+layout(set=0,binding=0,std430) writeonly buffer Work { uint planar[]; };
+const uint area=3040u*1904u/4u;
+void main(){
+    uint id=gl_GlobalInvocationID.x;
+    if(id<area)planar[id]=nv12[id];
+    else if(id<area+area/4u){
+        uint src=area+2u*(id-area);
+        uint a=nv12[src],b=nv12[src+1];
+        planar[id]=(a&255u)|((a>>8)&65280u)|((b&255u)<<16)|((b&0xff0000u)<<8);
+        planar[id+area/4u]=((a>>8)&255u)|((a>>16)&65280u)|((b&65280u)<<8)|(b&0xff000000u);
+    }
+}

@@ -1,0 +1,111 @@
+{
+  "seconds_per_run": 60,
+  "runs": 2,
+  "image_sha256": "50837e414bbd4af1b211bc73f10a75fd515172ccc0b8036718825ca6ea983640",
+  "scenes": {
+    "cuts": {
+      "encode": {
+        "samples": 19800,
+        "mean_ms": 0.50258,
+        "p50_ms": 0.482,
+        "p95_ms": 1.1633,
+        "p99_ms": 1.7895999999999999,
+        "max_ms": 4.297,
+        "sub_ms": 18413,
+        "sub_ms_percent": 92.995,
+        "over_period": 0
+      },
+      "decode": {
+        "samples": 19800,
+        "mean_ms": 0.25659,
+        "p50_ms": 0.1211,
+        "p95_ms": 1.2258,
+        "p99_ms": 1.5912,
+        "max_ms": 4.3239,
+        "sub_ms": 17903,
+        "sub_ms_percent": 90.419,
+        "over_period": 0
+      },
+      "total": {
+        "samples": 19800,
+        "mean_ms": 0.75917,
+        "p50_ms": 0.5952000000000001,
+        "p95_ms": 1.926,
+        "p99_ms": 2.9475,
+        "max_ms": 4.917800000000001,
+        "sub_ms": 16135,
+        "sub_ms_percent": 81.49,
+        "over_period": 0
+      },
+      "legs": [
+        {
+          "samples": 9900,
+          "mean_ms": 0.99493,
+          "p50_ms": 0.6789,
+          "p95_ms": 2.3863000000000003,
+          "p99_ms": 3.2134,
+          "max_ms": 4.917800000000001,
+          "sub_ms": 6373,
+          "sub_ms_percent": 64.374,
+          "over_period": 0
+        },
+        {
+          "samples": 9900,
+          "mean_ms": 0.52341,
+          "p50_ms": 0.5423,
+          "p95_ms": 0.8012,
+          "p99_ms": 1.0757,
+          "max_ms": 4.4103,
+          "sub_ms": 9762,
+          "sub_ms_percent": 98.606,
+          "over_period": 0
+        }
+      ],
+      "modes": {
+        "motion": {
+          "samples": 12960,
+          "mean_ms": 0.89199,
+          "p50_ms": 0.6323,
+          "p95_ms": 2.1136,
+          "p99_ms": 3.089,
+          "max_ms": 4.917800000000001,
+          "sub_ms": 10033,
+          "sub_ms_percent": 77.415,
+          "over_period": 0
+        },
+        "palette": {
+          "samples": 6600,
+          "mean_ms": 0.48296,
+          "p50_ms": 0.3411,
+          "p95_ms": 1.3509,
+          "p99_ms": 1.9864000000000002,
+          "max_ms": 3.5915,
+          "sub_ms": 5928,
+          "sub_ms_percent": 89.818,
+          "over_period": 0
+        },
+        "intra": {
+          "samples": 240,
+          "mean_ms": 1.18238,
+          "p50_ms": 0.8275,
+          "p95_ms": 2.7454,
+          "p99_ms": 3.2214,
+          "max_ms": 4.1735,
+          "sub_ms": 174,
+          "sub_ms_percent": 72.5,
+          "over_period": 0
+        }
+      },
+      "missed": 0,
+      "max_record_B": 353932,
+      "video_Mbps": 210.4971,
+      "peak_video_Mbit_165ticks": 210.51616,
+      "peak_wire_model_Mbit_165ticks": 284.18552,
+      "clip_sha256": "17c7e3ffaff959c05373b6e1e8ff83b026fc676e092ba8d253c90e6b0d6a2ead",
+      "reconstructed": 165,
+      "PSNR_Y": 44.364192,
+      "SSIM_Y": 0.985142,
+      "VMAF": 99.007558
+    }
+  }
+}

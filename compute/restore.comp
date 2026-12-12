@@ -1,0 +1,32 @@
+#version 450
+#include "common.glsl"
+layout(local_size_x=96) in;
+shared int coeff[1536];
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    uint header=packet[TABLE+2u*tile()+1u];
+    uint start=header&65535u;
+    uint count=header>>16;
+    for(int i=lane;i<1536;i+=96)coeff[i]=0;
+    barrier();
+    for(uint i=uint(lane);i<count;i+=96u){
+        uint val=(packet[BODY+start+i/2u]>>((i&1u)*16u))&65535u;
+        if((val>>5)<1536u) coeff[val>>5]=((val&16u)==0u?1:-1)*Q[val&15u];
+    }
+    barrier();
+    ivec2 p,mv;
+    int w,h,base;
+    block(lane,p,w,h,base,mv);
+    if(p.y>=h)return;
+    ivec4 v[4];
+    for(int i=0;i<4;i++){
+        int k=16*lane+4*i;
+        v[i]=ivec4(coeff[k],coeff[k+1],coeff[k+2],coeff[k+3]);
+    }
+    transform(v[0],v[1],v[2],v[3]);
+    for(int i=0;i<4;i++){
+        ivec2 q=p+ivec2(0,i);
+        ivec4 predicted=interp(q,mv,w,h,base);
+        dst[(base+q.y*w+q.x)>>2]=bytes(predicted+((v[i]+8)>>4));
+    }
+}

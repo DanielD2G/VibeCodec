@@ -3,6 +3,7 @@
 __pycache__/
 *.hevc
 *.vbc
+*.vbc2
 *.nv12
 *.yuv
 *.class

@@ -1,0 +1,49 @@
+#version 450
+#include "common.glsl"
+layout(local_size_x=96) in;
+shared uint tokens[1536];
+shared uint count, pos,quota,ties;
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uint cutoff=tmp[16];
+    if(lane==0){
+        count=0u;
+        ties=0u;
+        quota=0u;
+        if(cutoff!=0){
+            uint n=tmp[HIST+tile()*16u+cutoff];
+            if(n>0){
+                // One atomic per tile, not one per coefficient. The rounded
+                // differences telescope across tiles, even for dense noise.
+                uint start=atomicAdd(tmp[18],n);
+                float share=float(tmp[17])/float(tmp[cutoff]);
+                quota=uint(roundEven(float(start+n)*share))-uint(roundEven(float(start)*share));
+            }
+        }
+    }
+    barrier();
+    for(uint i=0;i<4u;i++){
+        uint bits=tmp[64u+tile()*384u+lane+i*96u];
+        for(uint j=0;j<4u;j++){
+            uint code=(bits>>(8u*j))&31u;
+            uint level=code&15u;
+            bool take=level>cutoff;
+            if(level==cutoff && level!=0) take=atomicAdd(ties,1u)<quota;
+            if(take){
+                uint k=atomicAdd(count,1u);
+                tokens[k]=((lane*16u+i*4u+j)<<5)|code;
+            }
+        }
+    }
+    barrier();
+    if(lane==0){
+        pos=atomicAdd(packet[0],(count+1u)/2u);
+        if(packet[3]!=0u)packet[TABLE+3u*tile()+2u]=(count<<17)|pos;
+        else packet[TABLE+2u*tile()+1u]=(count<<16)|pos;
+    }
+    barrier();
+    for(uint k=lane*2u;k<count;k+=192u){
+        uint b=(k+1u<count)?tokens[k+1u]:0u;
+        packet[(packet[3]!=0u?INTRA:BODY)+pos+k/2u]=tokens[k]|(b<<16);
+    }
+}
