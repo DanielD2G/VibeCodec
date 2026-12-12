@@ -1,0 +1,44 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1200" height="308" viewBox="0 0 1200 308" role="img" aria-labelledby="title desc">
+  <title id="title">VibeCodec</title>
+  <desc id="desc">Low-latency video for game streaming. A stack of video frames carries a green waveform.</desc>
+  <defs>
+    <linearGradient id="night" x2="1" y2=".4">
+      <stop stop-color="#0b1527"/><stop offset=".65" stop-color="#0f2035"/><stop offset="1" stop-color="#102b35"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".9" y2="1">
+      <stop stop-color="#bcffda"/><stop offset=".5" stop-color="#62f5d7"/><stop offset="1" stop-color="#43adf7"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".1" y2="1">
+      <stop stop-color="#173d51"/><stop offset="1" stop-color="#091829"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.1" fill="#a5e8ff" opacity=".17"/>
+    </pattern>
+    <clipPath id="bounds"><rect width="1200" height="308" rx="22"/></clipPath>
+    <rect id="frame" width="244" height="174" rx="14" fill="url(#face)" stroke-width="2.5"/>
+    <path id="signal" d="M0 88 H39 L59 55 86 135 125 28 154 116 173 88 H244" fill="none" stroke-width="6" stroke-linejoin="round"/>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <rect width="1200" height="308" fill="url(#night)"/>
+    <rect x="593" width="607" height="308" fill="url(#grid)"/>
+    <g fill="none" stroke="#649cd5" stroke-dasharray="2 9" opacity=".6">
+      <path d="M576 153 H1210 M765 0 V308 M1086 0 V308"/>
+    </g>
+    <g transform="translate(715 105) skewY(-14)">
+      <g opacity=".7" stroke="#7189fd"><use xlink:href="#frame"/><use xlink:href="#signal"/></g>
+      <g transform="translate(39 10)" stroke="#539ad9"><use xlink:href="#frame"/><use xlink:href="#signal"/></g>
+      <g transform="translate(78 20)" stroke="#39c6d7"><use xlink:href="#frame"/><use xlink:href="#signal"/></g>
+      <g transform="translate(117 30)" stroke="url(#edge)">
+        <use xlink:href="#frame"/>
+        <path d="M0 88 H244 M122 0 V174" stroke-width="1" stroke-dasharray="4 6" opacity=".32"/>
+        <use xlink:href="#signal"/>
+        <circle cx="214" cy="25" r="4" stroke="none" fill="#74ffce"/>
+      </g>
+    </g>
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <text x="57" y="123" fill="#f6f9ff" font-size="87" letter-spacing="-4" font-weight="700">Vibe<tspan fill="#70f5ce">Codec</tspan></text>
+      <text x="62" y="172" fill="#d3dfef" font-size="30">Low-latency video for game streaming</text>
+      <text x="63" y="241" fill="#a4c1d8" font-family="Consolas, monospace" font-size="21" letter-spacing="1">3040 × 1904<tspan fill="#57d5bd">&#160; / &#160;</tspan>165 Hz<tspan fill="#57d5bd">&#160; / &#160;</tspan>300 Mbps budget</text>
+    </g>
+  </g>
+</svg>

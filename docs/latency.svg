@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="318" viewBox="0 0 1200 318" role="img" aria-labelledby="title desc">
+  <title id="title">Median processing time per frame</title>
+  <desc id="desc">On the RTX 5080, encoding and decoding took 3.745 ms with VBC1 and 0.678 ms with VBC2. On the Adreno 840, standalone VBC2 decoding took 2.191 ms in version 0.2.1 and 0.966 ms in version 0.2.2.</desc>
+  <rect width="1200" height="318" rx="22" fill="#101d30"/>
+  <path d="M600 36V282" stroke="#354559"/>
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="23" fill="#f4f9ff">
+    <g font-size="29" font-weight="600">
+      <text x="40" y="59">RTX 5080</text>
+      <text x="640" y="59">Adreno 840</text>
+    </g>
+    <g fill="#adc4de">
+      <text x="40" y="94">Median encode + decode</text>
+      <text x="640" y="94">Median decode only</text>
+    </g>
+    <!-- Both plots start at zero and use 128 SVG units per millisecond. -->
+    <g fill="#d5dff9">
+      <text x="40" y="148">VBC1 · HEVC</text>
+      <text x="640" y="148">VBC2 · v0.2.1</text>
+      <g font-family="Consolas, monospace" text-anchor="end">
+        <text x="552" y="148">3.745 ms</text>
+        <text x="1152" y="148">2.191 ms</text>
+      </g>
+    </g>
+    <g fill="#70f5ce" font-weight="600">
+      <text x="40" y="232">VBC2 · Vulkan</text>
+      <text x="640" y="232">VBC2 · v0.2.2</text>
+      <g font-family="Consolas, monospace" text-anchor="end">
+        <text x="552" y="232">0.678 ms</text>
+        <text x="1152" y="232">0.966 ms</text>
+      </g>
+    </g>
+  </g>
+  <g fill="#23364d">
+    <rect x="40" y="163" width="512" height="18" rx="5"/>
+    <rect x="640" y="163" width="512" height="18" rx="5"/>
+    <rect x="40" y="247" width="512" height="18" rx="5"/>
+    <rect x="640" y="247" width="512" height="18" rx="5"/>
+  </g>
+  <g fill="#a1b2f9">
+    <rect x="40" y="163" width="479.36" height="18" rx="5"/>
+    <rect x="640" y="163" width="280.448" height="18" rx="5"/>
+  </g>
+  <g fill="#70f5ce">
+    <rect x="40" y="247" width="86.784" height="18" rx="5"/>
+    <rect x="640" y="247" width="123.648" height="18" rx="5"/>
+  </g>
+</svg>

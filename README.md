@@ -1,73 +1,114 @@
-# VibeCodec
+<h1 align="center">
+  <img src="docs/banner.svg" width="100%" alt="VibeCodec — Low-latency video for game streaming"/>
+</h1>
 
-VibeCodec is an experimental video codec for low-latency streaming from an NVIDIA GeForce RTX 5080 to a Lenovo Legion Tab TB323FU. Both profiles target **3040 × 1904 at 165 Hz** with 8-bit NV12 video, SDR BT.709 color, and a **300 Mbps link budget**.
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> &nbsp;·&nbsp;
+  <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="#codec-profiles">Codec profiles</a> &nbsp;·&nbsp;
+  <a href="#android">Android</a> &nbsp;·&nbsp;
+  <a href="CAST.md">Clue sender</a>
+</p>
 
-- **[VBC2](VBC2.md)** runs motion prediction, residual coding, and palette coding in Vulkan compute shaders. The encoder and decoder maintain independent reference frames.
-- **[VBC1](FORMAT.md)** uses low-latency HEVC Main with per-frame rate control and a command to repeat the last decoded frame. The C++ encoder accepts a Direct3D 11 texture. The receiver can use NVDEC on the RTX or MediaCodec on Android through the Java module.
+At **165 Hz**, a new frame is due every **6.06 ms**. VibeCodec explores how much of that time a game stream can leave for capture, transport, and display. It targets **3040 × 1904** video on the GeForce RTX 5080 and Lenovo Legion Tab TB323FU, with a **300 Mbps** link budget.
 
-For the experimental VBC2 video sender and the companion Clue Android client, see [Streaming to Clue](CAST.md). Regular game sessions still require codec negotiation and transport support on both ends. The test sender carries video only.
+## Benchmarks
 
-## Performance
+![Median times on the RTX 5080 fell from 3.745 to 0.678 ms for encode and decode. On the Adreno 840, VBC2 decode alone fell from 2.191 to 0.966 ms.](docs/latency.svg)
 
-### RTX 5080
+Each result covers **19,800 frames**. The left chart compares two codecs on one PC. The right chart compares two versions of the standalone tablet decoder. Both tests exclude capture, network transport, and display.
 
-In a [head-to-head benchmark](reports/SUBMS.md) with 19,800 frames per profile, VBC2 reduced median encode and decode time from **3.745 ms to 0.678 ms**. Both profiles processed the same clip under the same link budget.
+### RTX 5080 · Encode and decode
+
+VBC2 cut median processing time by **81.9%** on the same clip. It used about **40% more video bandwidth** than VBC1. Both profiles stayed within the modeled link budget.
 
 | Metric | VBC1 · HEVC | VBC2 · Vulkan |
-|---|---:|---:|
-| Median encode + decode | 3.745 ms | 0.678 ms |
-| Mean encode + decode | 3.813 ms | 0.972 ms |
+|:---|---:|---:|
+| Median | 3.745 ms | **0.678 ms** |
+| Mean | 3.813 ms | 0.972 ms |
 | 95th percentile | 5.007 ms | 2.347 ms |
 | Frames under 1 ms | 0% | 67.67% |
 | Average video bitrate | 150.36 Mbps | 210.50 Mbps |
 | Estimated peak link use over one second | 204.45 Mbps | 284.17 Mbps |
+
+<details>
+<summary><strong>Picture quality and test method</strong></summary>
+
+| Metric | VBC1 · HEVC | VBC2 · Vulkan |
+|:---|---:|---:|
 | VMAF | 98.595 | 99.007 |
 | Luma PSNR | 46.874 dB | 44.364 dB |
 | Luma SSIM | 0.993792 | 0.985140 |
 
-The benchmark starts and ends with NV12 surfaces in GPU memory on the same PC. It includes plane conversion, the compressed data handoff, and waits for both stages to finish. It excludes capture, network transport, and display. Results vary with GPU load.
+VMAF improved slightly, while PSNR and SSIM fell. Fine textures and the first frames after scene cuts remain challenging. These results apply to the test clip. Visual quality and processing time vary with content and GPU load.
 
-VBC2 used about 40% more video bandwidth on this clip. VMAF improved slightly, while PSNR and SSIM fell. Fine textures and the first frames after scene cuts remain challenging. The peak link estimate includes modeled overhead and a reserve. See the [raw comparison data](reports/vbc2.json).
+The test alternated four 60-second runs in VBC1, VBC2, VBC2, VBC1 order. Each frame started and ended in GPU memory as an NV12 surface. Timings include plane conversion, the compressed data handoff, and waits for both stages to finish. The link estimate uses a rolling 165-frame window and accounts for parity, padding, and a reserve.
 
-### Legion Tab · Adreno 840
+In a [separate HEVC test](reports/live.json), VBC1 took a median of 3.93 ms to encode and decode a frame. It missed 89 deadlines in 19,800 frames, compared with 177 for the HEVC P1 baseline. The 99th percentile rose from 5.36 ms to 5.44 ms.
 
-In the [standalone decoder benchmark](reports/ADRENO.md), median VBC2 decode time fell from **2.191 ms in v0.2.1 to 0.966 ms in v0.2.2**. Mean time fell from 2.250 ms to 0.981 ms. The optimized decoder produced matching frame hashes from the same compressed input.
+[HEVC results](reports/RESULTADOS.md) · [Per-scene data](reports/gpu.json)
 
-Of 19,800 frames, 11,642 decoded in under 1 ms and 19 missed their 165 Hz deadline. The 95th percentile was 1.287 ms and the slowest frame took 21.619 ms. Clue was active during part of both runs. The benchmark measured the decoder separately from Clue's rendering path.
+</details>
 
-The [earlier tablet study](reports/LEGION.md) compares the Vulkan decoder on the Adreno 840 with Qualcomm's hardware HEVC decoder.
+[RTX benchmark report](reports/SUBMS.md) · [Raw data](reports/vbc2.json)
 
-### VBC1 vs. the HEVC P1 baseline
+### Adreno 840 · Standalone decode
 
-In a [separate 165 Hz test](reports/live.json) on the RTX 5080, VBC1 took a median of 3.93 ms to encode and decode a frame. It missed 89 deadlines in 19,800 frames, compared with 177 for the HEVC P1 baseline. The 99th percentile rose from 5.36 ms to 5.44 ms. These timings also exclude capture, network transport, and display.
+On the Legion Tab, VBC2 v0.2.2 decoded **11,642 of 19,800 frames in under 1 ms**. The median fell by 55.9% compared with v0.2.1. The slowest frame took longer, and 19 frames missed the 165 Hz deadline.
 
-[Results and limitations](reports/RESULTADOS.md) · [Per-scene measurements](reports/gpu.json)
+| Metric | VBC2 v0.2.1 | VBC2 v0.2.2 |
+|:---|---:|---:|
+| Median | 2.191 ms | **0.966 ms** |
+| Mean | 2.250 ms | 0.981 ms |
+| 95th percentile | 2.902 ms | 1.287 ms |
+| Maximum | 10.349 ms | 21.619 ms |
+| Missed deadlines | 324 | 19 |
 
-## Build and test on Windows
+The tablet replayed the same compressed input in both versions. All 165 reconstructed frame hashes matched the RTX reference. Clue ran during part of both v0.2.2 passes, but the benchmark timed a separate decoder.
 
-Run the PowerShell commands from the repository root. Both profiles use MSYS2 UCRT64 at `C:\msys64`, CMake, Ninja, GCC with C++20 support, and Python 3.10 or later.
+[Adreno benchmark report](reports/ADRENO.md) · [Raw data](reports/adreno.json) · [Qualcomm HEVC comparison](reports/LEGION.md)
 
-- VBC2 requires an NVIDIA driver with Vulkan support and CPU-visible device-local memory.
-- VBC1 requires an NVIDIA driver that supports NVENC 13.0.
-- For quality benchmarks, use FFmpeg with PSNR and SSIM support. The VBC1 benchmark also uses NVDEC. Set `FFMPEG` to the executable path if needed. Omit `--vmaf` if your FFmpeg build lacks libvmaf.
+## Quick start
 
-### VBC2 · Vulkan
+Run these commands in PowerShell on Windows. The first test generates its own frames, so you can try VBC2 without a video file or a tablet.
+
+**Requirements** — MSYS2 UCRT64 at `C:\msys64`, GCC with C++20 support, CMake 3.21+, Ninja, Python 3.10+, and an NVIDIA Vulkan driver with CPU-visible device-local memory.
 
 ```powershell
+git clone https://github.com/DanielD2G/VibeCodec.git
+cd VibeCodec
 .\tools\build-vbc2.ps1
 C:\msys64\ucrt64\bin\python.exe tests\vbc2_roundtrip.py
 ```
 
-To encode a raw NV12 file and reconstruct it, supply `input.nv12` at the target resolution. Each frame occupies 8,682,240 bytes. Use fresh output paths.
+The build script downloads and verifies the Vulkan tools, compiles the compute shaders, and runs CTest. The round-trip test checks that the standalone decoder matches the encoder's reconstruction and rejects malformed input.
+
+**Expected output**
+
+```text
+VBC2 standalone decode, masks and invalid input checks passed
+```
+
+### Try your own clip
+
+Use a raw, tightly packed **3040 × 1904** NV12 file with 8-bit SDR BT.709 color. Each frame occupies 8,682,240 bytes. Choose new output paths.
 
 ```powershell
 .\build\vbc2.exe pack input.nv12 video.vbc2
 .\build\vbc2.exe decode video.vbc2 reconstructed.nv12
 ```
 
-See the [VBC2 guide](VBC2.md) for the bitstream format, API, additional benchmarks, and Android test instructions.
+## Codec profiles
 
-### VBC1 · HEVC
+| Profile | How it works | Reference |
+|:---|:---|:---|
+| **VBC2** | Vulkan compute shaders handle motion prediction, residuals, and palettes. The encoder and decoder maintain independent reference frames. | [Format and API](VBC2.md) |
+| **VBC1** | A Direct3D 11 texture feeds a low-latency HEVC Main encoder with per-frame rate control and a repeat command. Decode with NVDEC or Android MediaCodec. | [Format and API](FORMAT.md) |
+
+<details>
+<summary><strong>Build VBC1 and run the HEVC benchmarks</strong></summary>
+
+Use an NVIDIA driver that supports NVENC 13.0. For quality measurements, use FFmpeg with NVDEC, PSNR, and SSIM support. Set `FFMPEG` to the executable path if needed. Omit `--vmaf` if your FFmpeg build lacks libvmaf.
 
 ```powershell
 .\tools\build.ps1
@@ -90,9 +131,18 @@ $python = "C:\msys64\ucrt64\bin\python.exe"
 
 The reference reader uses temporary files to reconstruct every frame, including repeats. Add `--cpu` to compare against software decoding. For real-time use, call the C++ or Java API directly. Benchmarks that start with GPU textures exclude the cost of reading from standard input.
 
-#### Test VBC1 on the tablet
+</details>
 
-The test harness runs without installing an APK. It requires Java 17 or later and ADB. The build script looks for Android SDK Platform 35 and Build Tools 36.0.0 under `ANDROID_HOME`. If the variable is unset, the script downloads both packages from Google, verifies their SHA-256 hashes, and extracts them to `build/sdk/`. It leaves the system SDK unchanged.
+## Android
+
+**VBC2** uses a standalone ARM64 receiver on the Legion Tab. Follow the [Android build and benchmark instructions](VBC2.md) to compare it with hardware HEVC decoding.
+
+**Clue** has an experimental [VBC2 video sender](CAST.md) for the companion front-buffer client. It supports a test clip over a trusted LAN or desktop mirroring over an ADB tunnel. The test channel carries video only. Use non-sensitive clips on Wi-Fi because the TCP test transport is unencrypted.
+
+<details>
+<summary><strong>Test the VBC1 MediaCodec receiver without installing an APK</strong></summary>
+
+The test harness requires Java 17 or later and ADB. The build script looks for Android SDK Platform 35 and Build Tools 36.0.0 under `ANDROID_HOME`. If the variable is unset, the script downloads both packages from Google, verifies their SHA-256 hashes, and extracts them to `build/sdk/`. It leaves the system SDK unchanged.
 
 Run the VBC1 benchmark above first to generate the two `pattern` clips. The dry run validates both files locally. For the final command, connect the Legion Tab and authorize USB debugging. Pass `-Adb` with the path to `adb.exe` if it differs from the script default.
 
@@ -105,6 +155,8 @@ Run the VBC1 benchmark above first to generate the two `pattern` clips. The dry 
 The tablet runs four 120-second passes in baseline, VBC1, VBC1, baseline order. The harness selects `c2.qti.hevc.decoder.low_latency` and rejects software decoders. It writes results to `out/tablet-*.txt` and removes the temporary test directory from the tablet. It leaves device settings unchanged and does not capture the screen. Other supported scenes are `mixed`, `zoom`, `pan`, and `noise`.
 
 The harness measures the time from MediaCodec submission to output availability and the processing time per frame interval. It then discards the output. Measuring presentation requires a visible surface, a transport path, synchronized clocks, and SurfaceFlinger traces.
+
+</details>
 
 ## Third-party dependencies
 
