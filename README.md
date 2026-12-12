@@ -1,37 +1,73 @@
 # VibeCodec
 
-Códec experimental para la RTX 5080 y la Lenovo Legion Tab TB323FU. Ambos perfiles trabajan a **3040 × 1904, 165 Hz, SDR BT.709, NV12 de 8 bits** con un presupuesto de enlace de 300 Mbps.
+VibeCodec is an experimental video codec for low-latency streaming from an NVIDIA GeForce RTX 5080 to a Lenovo Legion Tab TB323FU. Both profiles target **3040 × 1904 at 165 Hz** with 8-bit NV12 video, SDR BT.709 color, and a **300 Mbps link budget**.
 
-## VBC2 · Vulkan
+- **[VBC2](VBC2.md)** runs motion prediction, residual coding, and palette coding in Vulkan compute shaders. The encoder and decoder maintain independent reference frames.
+- **[VBC1](FORMAT.md)** uses low-latency HEVC Main with per-frame rate control and a command to repeat the last decoded frame. The C++ encoder accepts a Direct3D 11 texture. The receiver can use NVDEC on the RTX or MediaCodec on Android through the Java module.
 
-En la [comparación directa de 19.800 cuadros por perfil](reports/SUBMS.md), la mediana conjunta de compresión y descompresión en PC bajó de **3,745 a 0,678 ms**. La media fue de 0,972 ms y el p95 de 2,347 ms. El 67,67 % de los cuadros quedó por debajo de 1 ms. El pico estimado en una ventana de un segundo fue 284,17 Mbps. Mejoró VMAF y bajaron PSNR y SSIM. El rendimiento varía con la carga de la GPU.
+For the experimental VBC2 video sender and the companion Clue Android client, see [Streaming to Clue](CAST.md). Regular game sessions still require codec negotiation and transport support on both ends. The test sender carries video only.
 
-VBC2 usa movimiento, residuos, paletas y referencias independientes en Vulkan. La entrada y la salida de la medición son superficies NV12 residentes en GPU. Se incluyen las conversiones de plano, la entrega de los bytes y la espera de ambas etapas. Quedan fuera captura, transporte y pantalla. La [prueba en la Legion](reports/LEGION.md) mide por separado la decodificación en la Adreno 840 y el decodificador HEVC de Qualcomm.
+## Performance
 
-En la [Legion Tab con la ruta optimizada de Adreno](reports/ADRENO.md), la mediana bajó de **2,191 a 0,966 ms** y la media de 2,250 a 0,981 ms. El p95 fue 1,287 ms. De 19.800 cuadros, 11.642 quedaron por debajo de 1 ms y 19 terminaron fuera de plazo a 165 Hz. El peor caso alcanzó 21,619 ms. Los mismos bytes produjeron las mismas huellas de imagen. Clue estuvo activo durante parte de ambas pruebas nuevas. El receptor se midió por separado.
+### RTX 5080
+
+In a [head-to-head benchmark](reports/SUBMS.md) with 19,800 frames per profile, VBC2 reduced median encode and decode time from **3.745 ms to 0.678 ms**. Both profiles processed the same clip under the same link budget.
+
+| Metric | VBC1 · HEVC | VBC2 · Vulkan |
+|---|---:|---:|
+| Median encode + decode | 3.745 ms | 0.678 ms |
+| Mean encode + decode | 3.813 ms | 0.972 ms |
+| 95th percentile | 5.007 ms | 2.347 ms |
+| Frames under 1 ms | 0% | 67.67% |
+| Average video bitrate | 150.36 Mbps | 210.50 Mbps |
+| Estimated peak link use over one second | 204.45 Mbps | 284.17 Mbps |
+| VMAF | 98.595 | 99.007 |
+| Luma PSNR | 46.874 dB | 44.364 dB |
+| Luma SSIM | 0.993792 | 0.985140 |
+
+The benchmark starts and ends with NV12 surfaces in GPU memory on the same PC. It includes plane conversion, the compressed data handoff, and waits for both stages to finish. It excludes capture, network transport, and display. Results vary with GPU load.
+
+VBC2 used about 40% more video bandwidth on this clip. VMAF improved slightly, while PSNR and SSIM fell. Fine textures and the first frames after scene cuts remain challenging. The peak link estimate includes modeled overhead and a reserve. See the [raw comparison data](reports/vbc2.json).
+
+### Legion Tab · Adreno 840
+
+In the [standalone decoder benchmark](reports/ADRENO.md), median VBC2 decode time fell from **2.191 ms in v0.2.1 to 0.966 ms in v0.2.2**. Mean time fell from 2.250 ms to 0.981 ms. The optimized decoder produced matching frame hashes from the same compressed input.
+
+Of 19,800 frames, 11,642 decoded in under 1 ms and 19 missed their 165 Hz deadline. The 95th percentile was 1.287 ms and the slowest frame took 21.619 ms. Clue was active during part of both runs. The benchmark measured the decoder separately from Clue's rendering path.
+
+The [earlier tablet study](reports/LEGION.md) compares the Vulkan decoder on the Adreno 840 with Qualcomm's hardware HEVC decoder.
+
+### VBC1 vs. the HEVC P1 baseline
+
+In a [separate 165 Hz test](reports/live.json) on the RTX 5080, VBC1 took a median of 3.93 ms to encode and decode a frame. It missed 89 deadlines in 19,800 frames, compared with 177 for the HEVC P1 baseline. The 99th percentile rose from 5.36 ms to 5.44 ms. These timings also exclude capture, network transport, and display.
+
+[Results and limitations](reports/RESULTADOS.md) · [Per-scene measurements](reports/gpu.json)
+
+## Build and test on Windows
+
+Run the PowerShell commands from the repository root. Both profiles use MSYS2 UCRT64 at `C:\msys64`, CMake, Ninja, GCC with C++20 support, and Python 3.10 or later.
+
+- VBC2 requires an NVIDIA driver with Vulkan support and CPU-visible device-local memory.
+- VBC1 requires an NVIDIA driver that supports NVENC 13.0.
+- For quality benchmarks, use FFmpeg with PSNR and SSIM support. The VBC1 benchmark also uses NVDEC. Set `FFMPEG` to the executable path if needed. Omit `--vmaf` if your FFmpeg build lacks libvmaf.
+
+### VBC2 · Vulkan
 
 ```powershell
 .\tools\build-vbc2.ps1
 C:\msys64\ucrt64\bin\python.exe tests\vbc2_roundtrip.py
-.\build\vbc2.exe pack entrada.nv12 video.vbc2
-.\build\vbc2.exe decode video.vbc2 reconstruido.nv12
 ```
 
-[Formato, API, benchmark y prueba de tablet VBC2](VBC2.md) · [Mediciones en JSON](reports/vbc2.json)
+To encode a raw NV12 file and reconstruct it, supply `input.nv12` at the target resolution. Each frame occupies 8,682,240 bytes. Use fresh output paths.
 
-## VBC1 · HEVC
+```powershell
+.\build\vbc2.exe pack input.nv12 video.vbc2
+.\build\vbc2.exe decode video.vbc2 reconstructed.nv12
+```
 
-El formato propio VBC1 combina video HEVC Main de baja latencia, control de tasa por cuadro y una instrucción para conservar la última imagen.
+See the [VBC2 guide](VBC2.md) for the bitstream format, API, additional benchmarks, and Android test instructions.
 
-La biblioteca C++ consume una textura Direct3D 11. La salida se puede decodificar en la RTX con NVDEC o entregar al módulo Java para MediaCodec. El proyecto es independiente de Clue y ClueHost. Para usarlos en una sesión de juego todavía hace falta negociar VBC1 en ambos extremos e integrar el transporte. Ningún servicio del equipo se reemplaza.
-
-[Resultados y límites](reports/RESULTADOS.md) · [Formato y API](FORMAT.md) · [Resultados por escena](reports/gpu.json)
-
-En la [prueba a 165 Hz](reports/live.json) la mediana de codificación y decodificación juntas en la RTX fue de 3,93 ms. Hubo 89 finales fuera de plazo en 19.800 cuadros, frente a 177 con HEVC P1 de referencia. El p99 aumentó de 5,36 a 5,44 ms. Estas medidas excluyen captura, red y pantalla.
-
-### Probar VBC1 en este PC
-
-Desde PowerShell, en la raíz del repositorio, con MSYS2 UCRT64, CMake, Ninja, GCC con C++20, Python 3.10 o posterior y un controlador NVIDIA compatible con NVENC 13.0. El script detecta el MSYS2 local. Para las mediciones se necesita FFmpeg con NVDEC, PSNR y SSIM. Se puede indicar su ruta en la variable de entorno `FFMPEG`. El equipo de desarrollo también tiene libvmaf.
+### VBC1 · HEVC
 
 ```powershell
 .\tools\build.ps1
@@ -40,23 +76,25 @@ C:\msys64\ucrt64\bin\python.exe tools\bench.py --scenes pattern noise --vmaf
 .\build\vibedecode.exe out\pattern-vibe-0.vbc out\check.csv 3
 ```
 
-El banco escribe los datos en `out/`. Los archivos VBC guardan la primera vuelta completa. Los CSV incluyen todas las vueltas. Los archivos HEVC contienen solo las imágenes codificadas, sin la duración de las repeticiones. El ejecutable de medición precarga de 1 a 256 imágenes NV12 en la GPU. Con 165 imágenes usa aproximadamente 1,43 GB de datos de origen, más los recursos del controlador.
+The benchmark writes its results to `out/`. Each VBC file contains the first full pass. CSV files cover every pass. Raw HEVC files contain only coded pictures and omit the duration of repeated frames. The benchmark preloads 1 to 256 NV12 frames into GPU memory. A 165-frame sequence uses about 1.43 GB for the source alone, plus driver resources.
 
-### Comprimir y reconstruir un archivo VBC1
+#### Encode and reconstruct a VBC1 file
 
-El modo `encode` lee NV12 sin contenedor por la entrada estándar y entrega VBC1 por la salida. Cada imagen ocupa 8.682.240 bytes. Para preservar el flujo binario en Windows, este ejemplo usa la redirección de Python desde PowerShell. Se presupone que existe `entrada.nv12`.
+The `encode` command reads raw NV12 from standard input and writes VBC1 to standard output. This example uses Python to preserve binary data when redirecting streams from PowerShell. It expects the same `input.nv12` layout as VBC2.
 
 ```powershell
 $python = "C:\msys64\ucrt64\bin\python.exe"
-& $python -c "import subprocess as s; s.run(['build/vibecodec.exe','encode'],stdin=open('entrada.nv12','rb'),stdout=open('video.vbc','wb'),check=True)"
-& $python tools\vbc.py video.vbc reconstruido.nv12
+& $python -c "import subprocess as s; s.run(['build/vibecodec.exe','encode'],stdin=open('input.nv12','rb'),stdout=open('video.vbc','wb'),check=True)"
+& $python tools\vbc.py video.vbc reconstructed-vbc1.nv12
 ```
 
-El lector de referencia crea archivos temporales para reconstruir todos los cuadros, incluidas las repeticiones. Acepta `--cpu` para contrastar con el decodificador de software. Para tiempo real hay que usar las clases C++ o Java. Las mediciones con texturas residentes excluyen el costo de entrada por consola.
+The reference reader uses temporary files to reconstruct every frame, including repeats. Add `--cpu` to compare against software decoding. For real-time use, call the C++ or Java API directly. Benchmarks that start with GPU textures exclude the cost of reading from standard input.
 
-### Probar VBC1 en la tablet
+#### Test VBC1 on the tablet
 
-Hay un banco sin APK. Requiere Java 17 o posterior y ADB. El script de compilación usa Android 35 y Build Tools 36.0.0 de `ANDROID_HOME`. Si la variable está vacía obtiene dos paquetes oficiales de Google, verifica SHA-256 y los extrae en `build/sdk/`. No modifica el SDK del sistema.
+The test harness runs without installing an APK. It requires Java 17 or later and ADB. The build script looks for Android SDK Platform 35 and Build Tools 36.0.0 under `ANDROID_HOME`. If the variable is unset, the script downloads both packages from Google, verifies their SHA-256 hashes, and extracts them to `build/sdk/`. It leaves the system SDK unchanged.
+
+Run the VBC1 benchmark above first to generate the two `pattern` clips. The dry run validates both files locally. For the final command, connect the Legion Tab and authorize USB debugging. Pass `-Adb` with the path to `adb.exe` if it differs from the script default.
 
 ```powershell
 .\tools\build-android.ps1
@@ -64,10 +102,10 @@ Hay un banco sin APK. Requiere Java 17 o posterior y ADB. El script de compilaci
 .\tools\tablet.ps1 -Scene pattern -Seconds 120
 ```
 
-La prueba local lee y valida el par de archivos. Sin `-DryRun`, con la Legion conectada y autorizada, ejecuta cuatro tramos A-B-B-A de 120 s cada uno, con subida a un directorio temporal único de la tablet. Selecciona `c2.qti.hevc.decoder.low_latency` y rechaza un decodificador de software. Guarda el resultado en `out/tablet-*.txt` y retira los archivos de prueba. No instala aplicaciones, no cambia ajustes y no captura la pantalla. En este equipo también se dejaron preparados `mixed`, `zoom`, `pan` y `noise`.
+The tablet runs four 120-second passes in baseline, VBC1, VBC1, baseline order. The harness selects `c2.qti.hevc.decoder.low_latency` and rejects software decoders. It writes results to `out/tablet-*.txt` and removes the temporary test directory from the tablet. It leaves device settings unchanged and does not capture the screen. Other supported scenes are `mixed`, `zoom`, `pan`, and `noise`.
 
-El banco mide desde el envío a MediaCodec hasta la salida disponible y el servicio por intervalo. Descarta la salida después de medirla. Para medir la presentación hacen falta una superficie visible, el transporte, un reloj sincronizado y trazas de SurfaceFlinger.
+The harness measures the time from MediaCodec submission to output availability and the processing time per frame interval. It then discards the output. Measuring presentation requires a visible surface, a transport path, synchronized clocks, and SurfaceFlinger traces.
 
-## Dependencias
+## Third-party dependencies
 
-Los cinco encabezados de [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers/tree/33a9ede8d9914299d9262539c576a15bd0a19621/include/ffnvcodec) se conservan en `third_party/` con sus avisos de licencia originales. Los controladores, FFmpeg, el SDK Android y el material de prueba local se mantienen fuera de Git.
+The five headers from [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers/tree/33a9ede8d9914299d9262539c576a15bd0a19621/include/ffnvcodec) retain their original license notices in `third_party/`. This repository excludes drivers, FFmpeg, the Android SDK, and local test footage.
