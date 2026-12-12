@@ -1,0 +1,11 @@
+/build/
+/out/
+__pycache__/
+*.hevc
+*.vbc
+*.nv12
+*.yuv
+*.class
+*.dex
+*.jar
+*.apk
