@@ -36,17 +36,24 @@ El script obtiene los paquetes fijados de MSYS2 en `build/vk/`, comprueba sus SH
 
 El primer comando genera un segundo de prueba con tres segmentos de 55 cuadros y ejecuta VBC1, VBC2, VBC2, VBC1. La foto original de Superposition se identifica por SHA-256 en el informe y queda fuera de Git. Otra imagen permite repetir el procedimiento con contenido diferente. Los CSV completos, los clips y el JSON quedan en `out/nv12/`. Se pueden recalcular las métricas con `--analyze` sobre el mismo directorio y con la misma imagen.
 
-### Dejar lista la Legion Tab TB323FU
+### Medir la Legion Tab TB323FU
 
 ```powershell
 .\tools\build-vbc2-android.ps1
-.\tools\tablet-vbc2.ps1 -DryRun
-.\tools\tablet-vbc2.ps1 -Seconds 120
+.\tools\build-android.ps1
+.\tools\tablet-vbc2.ps1 -DryRun -Compare
+.\tools\tablet-vbc2.ps1 -Compare -Seconds 60
+$run = Get-ChildItem out -Directory -Filter "tablet-vbc2-*" | Sort-Object Name | Select-Object -Last 1
+& $python tools\tablet_results.py $run.FullName
 ```
 
 El primer script usa el NDK indicado mediante `-Ndk` o `ANDROID_NDK_HOME`. Si no está definido, descarga el NDK r29 de Google, verifica su SHA-256 y extrae la cadena LLVM en `build/`. El ejecutable ARM64 requiere Android API 31 o superior y Vulkan. La prueba usa por defecto `out/nv12/cuts-0.vbc2`. Se puede elegir otro con `-Clip`.
 
-Con `-DryRun` solo se ejecuta el receptor de Windows. El último comando corresponde a la tablet conectada, con ADB autorizado. Verifica el modelo, comprueba que no esté corriendo una sesión de Clue en primer plano y copia un ejecutable, cuatro módulos SPIR-V y el clip a un directorio temporal. El calentamiento lee todas las imágenes de vuelta y compara su huella acumulada con la RTX. Si coincide, mide entrega de bytes a superficie NV12 disponible, sin lectura de píxeles en las vueltas cronometradas. Guarda un log en `out/` y retira los archivos de la tablet. No instala APK. La huella es una prueba de consistencia, sin valor criptográfico. El ensayo en el dispositivo sigue pendiente.
+Generá primero el par de clips con el comando de comparación en PC. Para la rama HEVC se necesita Java 17 o posterior y el JAR de `build-android.ps1`. Con `-DryRun` se validan los clips en Windows. Con la tablet conectada y ADB autorizado, `-Compare` ejecuta HEVC, VBC2, VBC2, HEVC. Cada tramo dura el número de segundos indicado. Para medir únicamente VBC2 omití `-Compare`. Usá `-Serial` si hay varios dispositivos. El control por defecto es `out/nv12/cuts-vbc1-0.vbc`. Para otra comparación indicá `-HevcClip` y `-Clip` con la misma fuente y duración, sin registros HOLD.
+
+El script comprueba modelo y actividad en primer plano. Copia los archivos de la prueba a un directorio temporal único y los retira al terminar. No instala APK. Durante el calentamiento, VBC2 lee todas las superficies de vuelta y compara su huella acumulada con la RTX. La huella es una prueba de consistencia, sin valor criptográfico. Si coincide, mide hasta obtener NV12 en la GPU. El receptor autónomo comparte el plano Y de salida con la referencia y solo intercala UV. El código de interpolación usa coordenadas modulares positivas en los bordes. HEVC entrega un búfer directo para la configuración inicial de MediaCodec y espera la salida de cada imagen antes de enviar la siguiente.
+
+En `out/tablet-vbc2-*/` quedan el log, las huellas de archivos y un CSV por tramo. El analizador valida la secuencia y vuelve a calcular los percentiles con todas las muestras originales. Los CSV se escriben después de medir. En caso de diferencias, `vbc2check CLIP 0 --trace` permite comparar las huellas individuales de cada cuadro entre GPU. [Resultados en la Legion](reports/LEGION.md).
 
 ## API y formato
 

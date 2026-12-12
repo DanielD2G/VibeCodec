@@ -1,5 +1,7 @@
 # Resultados del 12 de diciembre de 2026
 
+Este informe conserva la primera medición en PC. La [comparación posterior en la Legion](LEGION.md) cubre la decodificación local de VBC1 y VBC2.
+
 El banco compara **la misma RTX 5080** con dos políticas HEVC. El control aproxima los parámetros de ClueHost y corre dentro de este repositorio. Los resultados cuantifican el trabajo del códec en PC. No equivalen a ejecutar ClueHost ni a medir la cadena completa hasta la Legion.
 
 ## Configuración elegida

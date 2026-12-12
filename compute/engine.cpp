@@ -18,6 +18,7 @@ constexpr uint32_t local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 constexpr uint32_t cpu=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 constexpr uint32_t cached=cpu|VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
 constexpr unsigned conversionGroups=(area/4+area/16+255)/256;
+constexpr unsigned chromaGroups=(area/16+255)/256;
 constexpr auto compute=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
 constexpr auto read=VK_ACCESS_SHADER_READ_BIT;
@@ -149,12 +150,18 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
         cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;
         cp.stage.module=module; cp.stage.pName="main"; cp.layout=layout;
+        // Standalone decode shares Y with the final NV12 output. Keep U,V
+        // separately at the end so the next picture can still reference them.
+        const int32_t pad=area/2;
+        VkSpecializationMapEntry entry{0,0,sizeof pad};
+        VkSpecializationInfo specialization{1,&entry,sizeof pad,&pad};
+        if(receiveOnly)cp.stage.pSpecializationInfo=&specialization;
         auto status=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&cp,nullptr,&pipes[i]);
         vkDestroyShaderModule(device,module,nullptr);
         check(status,"pipeline");
     }
-    for(auto& f:decRef) f=allocate(rawSize,local);
-    display=allocate(rawSize,local);
+    for(auto& f:decRef) f=allocate(receiveOnly?2*area:rawSize,local);
+    if(!receiveOnly)display=allocate(rawSize,local);
     surface=allocate(rawSize,cached);
     static_assert(paletteCapacity>=capacity);
     received=allocate(intraCapacity,local|cpu);
@@ -306,10 +313,12 @@ void Engine::validate(Data data,bool palette,bool intra){
 void Engine::decode(Data data,bool palette,bool intra){
     validate(data,palette,intra);
     std::memcpy(received.host,data.data(),data.size());
+    bool sharedLuma=decRef[dec].size>rawSize;
+    if(sharedLuma)display=decRef[1-dec];
     begin();
     bind({surface,decRef[dec],decRef[1-dec],received,scratch,display});
     stage(palette?7:(intra?9:4),tiles);
-    stage(11,conversionGroups);
+    stage(11,sharedLuma?chromaGroups:conversionGroups);
     finish();
     dec=1-dec;
 }

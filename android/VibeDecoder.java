@@ -18,7 +18,9 @@ public final class VibeDecoder implements AutoCloseable {
     public VibeDecoder(Surface surface, byte[] data, int offset, int bytes) throws IOException {
         firstPrefix = Vbc.configLength(data, offset, bytes);
         MediaFormat format = MediaFormat.createVideoFormat("video/hevc", Vbc.W, Vbc.H);
-        format.setByteBuffer("csd-0", ByteBuffer.wrap(data, offset, firstPrefix).slice());
+        ByteBuffer csd=ByteBuffer.allocateDirect(firstPrefix);
+        csd.put(data,offset,firstPrefix).flip();
+        format.setByteBuffer("csd-0", csd);
         format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
         format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE);
@@ -70,7 +72,7 @@ public final class VibeDecoder implements AutoCloseable {
             decoder.releaseOutputBuffer(out, render);
             return;
         }
-        throw new IllegalStateException("No output for current picture, decoder may be buffering");
+        throw new IllegalStateException("No output for picture at PTS " + ptsUs + " us");
     }
 
     @Override public void close() {

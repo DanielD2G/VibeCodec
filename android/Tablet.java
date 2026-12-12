@@ -18,6 +18,15 @@ public final class Tablet {
     }
 
     public static void main(String[] args) throws Exception {
+        try {
+            run(args);
+        } catch (Exception e) {
+            e.printStackTrace(System.err);
+            System.exit(1);
+        }
+    }
+
+    private static void run(String[] args) throws Exception {
         File file = new File(args[0]);
         int seconds = Integer.parseInt(args[1]);
         if (seconds < 1 || seconds > 600 || file.length() > 96 * 1024 * 1024)
@@ -58,16 +67,35 @@ public final class Tablet {
                 if (kinds[i] != Vbc.HOLD) latency[samples++] = codec.outputNs - codec.inputNs;
                 if (System.nanoTime() > start + (tick + 1) * 1000000000L / Vbc.FPS) late++;
             }
+            if (args.length > 2) {
+                try (java.io.BufferedWriter log = Files.newBufferedWriter(new File(args[2]).toPath())) {
+                    log.write("tick,kind,service_ns,queue_ns\n");
+                    int decoded = 0;
+                    for (int i = 0; i < ticks; i++) {
+                        int kind = kinds[i % count];
+                        long queue = kind == Vbc.HOLD ? 0 : latency[decoded++];
+                        log.write(i + "," + kind + "," + total[i] + "," + queue + "\n");
+                    }
+                }
+            }
             Arrays.sort(latency, 0, samples);
             Arrays.sort(total);
+            long sum = 0;
+            int subMs = 0, overPeriod = 0;
+            for (long ns : total) {
+                sum += ns;
+                if (ns < 1000000) subMs++;
+                if (ns * Vbc.FPS > 1000000000L) overPeriod++;
+            }
             System.out.printf(Locale.ROOT,
                 "model=%s codec=%s ticks=%d decoded=%d hold=%d late=%d " +
                 "queue_to_output_ms p50=%.3f p95=%.3f p99=%.3f " +
-                "service_all_ticks_ms p50=%.3f p95=%.3f p99=%.3f%n",
+                "service_all_ticks_ms p50=%.3f p95=%.3f p99=%.3f max=%.3f mean=%.5f sub_ms=%d over_period=%d%n",
                 Build.MODEL, VibeDecoder.CODEC, ticks, samples, ticks - samples, late,
                 percentile(latency, samples, 50), percentile(latency, samples, 95),
                 percentile(latency, samples, 99), percentile(total, ticks, 50),
-                percentile(total, ticks, 95), percentile(total, ticks, 99));
+                percentile(total, ticks, 95), percentile(total, ticks, 99),
+                total[ticks - 1] / 1e6, sum / (ticks * 1e6), subMs, overPeriod);
         } finally {
             surface.release();
             sink.release();

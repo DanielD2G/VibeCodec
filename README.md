@@ -6,7 +6,9 @@ Códec experimental para la RTX 5080 y la Lenovo Legion Tab TB323FU. Ambos perfi
 
 En la [comparación directa de 19.800 cuadros por perfil](reports/SUBMS.md), la mediana conjunta de compresión y descompresión en PC bajó de **3,745 a 0,678 ms**. La media fue de 0,972 ms y el p95 de 2,347 ms. El 67,67 % de los cuadros quedó por debajo de 1 ms. El pico estimado en una ventana de un segundo fue 284,17 Mbps. Mejoró VMAF y bajaron PSNR y SSIM. El rendimiento varía con la carga de la GPU.
 
-VBC2 usa movimiento, residuos, paletas y referencias independientes en Vulkan. La entrada y la salida de la medición son superficies NV12 residentes en GPU. Se incluyen las conversiones de plano, la entrega de los bytes y la espera de ambas etapas. Quedan fuera captura, transporte y pantalla. El receptor ARM64 está compilado y la prueba local está preparada. Falta medir la Legion.
+VBC2 usa movimiento, residuos, paletas y referencias independientes en Vulkan. La entrada y la salida de la medición son superficies NV12 residentes en GPU. Se incluyen las conversiones de plano, la entrega de los bytes y la espera de ambas etapas. Quedan fuera captura, transporte y pantalla. La [prueba en la Legion](reports/LEGION.md) mide por separado la decodificación en la Adreno 840 y el decodificador HEVC de Qualcomm.
+
+En la Legion Tab TB323FU con Android 16, VBC2 tardó **2,191 ms de mediana y 2,902 ms de p95** en decodificar. De 19.800 cuadros, 232 tardaron más de 6,061 ms en el decodificador y 324 terminaron fuera de plazo al contar también el retraso de inicio. Los valores de menos de 1 ms obtenidos en la RTX no se trasladan a la tablet.
 
 ```powershell
 .\tools\build-vbc2.ps1
@@ -52,7 +54,7 @@ $python = "C:\msys64\ucrt64\bin\python.exe"
 
 El lector de referencia crea archivos temporales para reconstruir todos los cuadros, incluidas las repeticiones. Acepta `--cpu` para contrastar con el decodificador de software. Para tiempo real hay que usar las clases C++ o Java. Las mediciones con texturas residentes excluyen el costo de entrada por consola.
 
-### Probar VBC1 en la tablet cuando esté disponible
+### Probar VBC1 en la tablet
 
 Hay un banco sin APK. Requiere Java 17 o posterior y ADB. El script de compilación usa Android 35 y Build Tools 36.0.0 de `ANDROID_HOME`. Si la variable está vacía obtiene dos paquetes oficiales de Google, verifica SHA-256 y los extrae en `build/sdk/`. No modifica el SDK del sistema.
 
@@ -64,7 +66,7 @@ Hay un banco sin APK. Requiere Java 17 o posterior y ADB. El script de compilaci
 
 La prueba local lee y valida el par de archivos. Sin `-DryRun`, con la Legion conectada y autorizada, ejecuta cuatro tramos A-B-B-A de 120 s cada uno, con subida a un directorio temporal único de la tablet. Selecciona `c2.qti.hevc.decoder.low_latency` y rechaza un decodificador de software. Guarda el resultado en `out/tablet-*.txt` y retira los archivos de prueba. No instala aplicaciones, no cambia ajustes y no captura la pantalla. En este equipo también se dejaron preparados `mixed`, `zoom`, `pan` y `noise`.
 
-El banco mide desde el envío a MediaCodec hasta la salida disponible y el servicio por intervalo. Descarta la salida después de medirla. Para medir la presentación hacen falta una superficie visible, el transporte, un reloj sincronizado y trazas de SurfaceFlinger. **No se midió la tablet durante este desarrollo.**
+El banco mide desde el envío a MediaCodec hasta la salida disponible y el servicio por intervalo. Descarta la salida después de medirla. Para medir la presentación hacen falta una superficie visible, el transporte, un reloj sincronizado y trazas de SurfaceFlinger.
 
 ## Dependencias
 

@@ -1,5 +1,7 @@
 # Latencia de VBC2 en la RTX 5080
 
+Este ensayo corresponde a la versión 0.2.0 en PC. Para los tiempos de decodificación medidos en Android, ver [prueba de la Legion Tab](LEGION.md).
+
 En la [prueba alternada con NV12](vbc2.json) la mediana de compresión y descompresión bajó **de 3,745 a 0,678 ms**. La media bajó de 3,813 a 0,972 ms. En este banco se alcanzó el objetivo de menos de 1 ms en ambas medidas. El p95 fue 2,347 ms. La mejora depende de la carga de la GPU.
 
 ## Comparación directa

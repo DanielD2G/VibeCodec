@@ -24,9 +24,25 @@ void main(){
         v[i]=ivec4(coeff[k],coeff[k+1],coeff[k+2],coeff[k+3]);
     }
     transform(v[0],v[1],v[2],v[3]);
+    // Four neighbouring output rows share seven horizontal filter results.
+    // Keep a rolling window so the Adreno doesn't fetch 16 source rows.
+    ivec2 coord=p+(mv>>3), phase=mv&7;
+    ivec4 fx=weights[phase.x],fy=weights[phase.y];
+    bool fractional=(phase.x|phase.y)!=0;
+    ivec4 a,b,c;
+    if(fractional){
+        a=horizontal(coord-ivec2(0,1),fx,w,h,base);
+        b=horizontal(coord,fx,w,h,base);
+        c=horizontal(coord+ivec2(0,1),fx,w,h,base);
+    }
     for(int i=0;i<4;i++){
         ivec2 q=p+ivec2(0,i);
-        ivec4 predicted=interp(q,mv,w,h,base);
+        ivec4 predicted;
+        if(fractional){
+            ivec4 d=horizontal(coord+ivec2(0,i+2),fx,w,h,base);
+            predicted=clamp((fy.x*a+fy.y*b+fy.z*c+fy.w*d+2048)>>12,0,255);
+            a=b;b=c;c=d;
+        }else predicted=row4(coord+ivec2(0,i),w,h,base);
         dst[(base+q.y*w+q.x)>>2]=bytes(predicted+((v[i]+8)>>4));
     }
 }

@@ -3,12 +3,14 @@ layout(local_size_x=256) in;
 layout(set=0,binding=2,std430) readonly buffer Picture { uint planar[]; };
 layout(set=0,binding=5,std430) writeonly buffer NV12 { uint nv12[]; };
 const uint area=3040u*1904u/4u;
+layout(constant_id=0) const int CHROMA_PAD=0;
 void main(){
-    uint id=gl_GlobalInvocationID.x;
+    uint id=gl_GlobalInvocationID.x+(CHROMA_PAD!=0?area:0u);
     if(id<area)nv12[id]=planar[id];
     else if(id<area+area/4u){
         uint dst=area+2u*(id-area);
-        uint a=planar[id],b=planar[id+area/4u];
+        uint src=id+uint(CHROMA_PAD)/4u;
+        uint a=planar[src],b=planar[src+area/4u];
         nv12[dst]=(a&255u)|((b&255u)<<8)|((a&65280u)<<8)|((b&65280u)<<16);
         nv12[dst+1]=((a>>16)&255u)|((b>>8)&65280u)|((a>>8)&0xff0000u)|(b&0xff000000u);
     }

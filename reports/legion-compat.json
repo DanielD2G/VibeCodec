@@ -1,0 +1,32 @@
+{
+  "mixed": {
+    "clip_sha256": "4E4BA060DF18AE6B413E463277355B115027723A473535D526291D5ED9B88329",
+    "nv12_digest": "84d04591da653cd0",
+    "frames": 165
+  },
+  "noise": {
+    "clip_sha256": "4FEADB354ED6BEF70B2B7034CB3772284BF025BA6A29DFA6F75C6175889DBC53",
+    "nv12_digest": "80813e586e44672",
+    "frames": 165
+  },
+  "pan": {
+    "clip_sha256": "AEDE2A6B233D211D230BA6427D464E47ACF1112BBB42D735D12CC884BD47A70D",
+    "nv12_digest": "1b71074b3d018c47",
+    "frames": 165
+  },
+  "pattern": {
+    "clip_sha256": "638340FA85CD7625673830AED4828268ACF52C2A9632DD5AF8150C0EF419F14C",
+    "nv12_digest": "35c22ae8e03c69af",
+    "frames": 165
+  },
+  "zoom": {
+    "clip_sha256": "33601D62F8E1E6C5C0114FCB0C912396FDBE5BCAC3426385617E46B49E3C26CF",
+    "nv12_digest": "5c12d43dd3f61c6b",
+    "frames": 165
+  },
+  "cuts_reencoded": {
+    "clip_sha256": "9854192B62A6E4137F4717AFC77DB5C51120C3559793840EB9695855FF367AEC",
+    "nv12_digest": "9a5e8e71791148f4",
+    "frames": 165
+  }
+}

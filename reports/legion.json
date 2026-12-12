@@ -1,0 +1,149 @@
+{
+  "model": "TB323FU",
+  "fps": 165,
+  "seconds_per_leg": 60,
+  "frames_in_clip": 165,
+  "reference_digest": "133679ea6cd0078c",
+  "files_sha256": {
+    "shaders/nv12out.spv": "008FEBD54AB1B80D68E243F82F66A06F32FD59D5F7C391F798833C498B43B301",
+    "shaders/refresh.spv": "516A91858FF064365A954253B1EF6D6BD741D52AA71C2F6A516054F4E5E59298",
+    "hevc.vbc": "600462856D144DEEA463FF4BD911299C905B5A82D89A410ECA4EE68C7F14D9E1",
+    "shaders/unpalette.spv": "EA3D813136FE6FAB3D23B6B410A5256728875ED1461E2790CD4D914E9C054D50",
+    "clip.vbc2": "D7FD403677BDA843BE43269F3CF6233F792772CAA37B2EAB6D93C74EFA4797D5",
+    "vbc2check": "1D62A0A81C22F022FB5AE52E941769068468387D5D464DC43664B40D3BF1BEE2",
+    "hevc.jar": "594F7BB79E0A3C70836E3B93D6E6A047C667BA3E24BAB30ACBE272808FBB03F1",
+    "shaders/restore.spv": "3330F2C60F211D04C275D9E2508B220F7041E81313504E8FCD751AAACF030D04"
+  },
+  "legs": [
+    {
+      "ticks": 9900,
+      "mean_ms": 5.91124,
+      "p50_ms": 5.72901,
+      "p95_ms": 7.94042,
+      "p99_ms": 8.76094,
+      "max_ms": 14.8687,
+      "sub_ms": 0,
+      "over_period": 4273,
+      "late": 8695,
+      "name": "0-vbc1",
+      "samples_sha256": "d3ffd2de2f22a4c223799285bbc34b67bf266a8c3a8f18aaba878da59ba4aa8e",
+      "mWakefulness": "Awake",
+      "temperature": "343",
+      "Thermal Status": "0"
+    },
+    {
+      "ticks": 9900,
+      "mean_ms": 2.26328,
+      "p50_ms": 2.19427,
+      "p95_ms": 2.91812,
+      "p99_ms": 6.23417,
+      "max_ms": 10.19776,
+      "sub_ms": 2,
+      "over_period": 126,
+      "late": 182,
+      "name": "1-vbc2",
+      "samples_sha256": "143870c35d188aca3ea65c6773f359a15a4711f01af1c3a508ab3dc5034dd20e",
+      "mWakefulness": "Awake",
+      "temperature": "343",
+      "Thermal Status": "0"
+    },
+    {
+      "ticks": 9900,
+      "mean_ms": 2.23587,
+      "p50_ms": 2.18641,
+      "p95_ms": 2.87083,
+      "p99_ms": 6.1088,
+      "max_ms": 10.34911,
+      "sub_ms": 9,
+      "over_period": 106,
+      "late": 142,
+      "name": "2-vbc2",
+      "samples_sha256": "ac87f3c9bff9a4e451942acb05620755dcdd2b3e61ab64e0ebefb35e6fbc160c",
+      "mWakefulness": "Awake",
+      "temperature": "343",
+      "Thermal Status": "0"
+    },
+    {
+      "ticks": 9900,
+      "mean_ms": 5.88182,
+      "p50_ms": 5.7749,
+      "p95_ms": 7.85318,
+      "p99_ms": 8.42307,
+      "max_ms": 11.12615,
+      "sub_ms": 0,
+      "over_period": 4374,
+      "late": 8571,
+      "name": "3-vbc1",
+      "samples_sha256": "9d3dbe8426f0db212a98ffff996c934a74371db5ba28982a61d92b94a22abebd",
+      "mWakefulness": "Awake",
+      "temperature": "339",
+      "Thermal Status": "0"
+    }
+  ],
+  "profiles": {
+    "vbc1": {
+      "ticks": 19800,
+      "mean_ms": 5.89653,
+      "p50_ms": 5.75125,
+      "p95_ms": 7.89724,
+      "p99_ms": 8.60693,
+      "max_ms": 14.8687,
+      "sub_ms": 0,
+      "over_period": 8647,
+      "late": 17266,
+      "queue_to_output": {
+        "ticks": 19800,
+        "mean_ms": 5.43553,
+        "p50_ms": 5.30125,
+        "p95_ms": 7.35427,
+        "p99_ms": 7.96318,
+        "max_ms": 14.38224,
+        "sub_ms": 0,
+        "over_period": 6685
+      }
+    },
+    "vbc2": {
+      "ticks": 19800,
+      "mean_ms": 2.24957,
+      "p50_ms": 2.19104,
+      "p95_ms": 2.90198,
+      "p99_ms": 6.1737,
+      "max_ms": 10.34911,
+      "sub_ms": 11,
+      "over_period": 232,
+      "late": 324,
+      "modes": {
+        "motion": {
+          "ticks": 12960,
+          "mean_ms": 2.42122,
+          "p50_ms": 2.36656,
+          "p95_ms": 2.94542,
+          "p99_ms": 6.32599,
+          "max_ms": 10.19776,
+          "sub_ms": 0,
+          "over_period": 198
+        },
+        "palette": {
+          "ticks": 6600,
+          "mean_ms": 1.80484,
+          "p50_ms": 1.84557,
+          "p95_ms": 2.24422,
+          "p99_ms": 2.67896,
+          "max_ms": 10.34911,
+          "sub_ms": 11,
+          "over_period": 4
+        },
+        "intra": {
+          "ticks": 240,
+          "mean_ms": 5.21074,
+          "p50_ms": 4.89349,
+          "p95_ms": 7.94146,
+          "p99_ms": 8.69682,
+          "max_ms": 9.06302,
+          "sub_ms": 0,
+          "over_period": 30
+        }
+      }
+    }
+  }
+}

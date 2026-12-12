@@ -47,7 +47,7 @@ void coords(int lane,out int addr,out int stride,out bool valid){
     xy.y+=lane%16;
     valid=xy.y<(k<4?H:H/2);
     stride=k<4?W/4:W/8;
-    addr=(k<4?0:W*H/4+(k-4)*(W*H/16))+xy.y*stride+xy.x/4;
+    addr=(k<4?0:(W*H+CHROMA_PAD)/4+(k-4)*(W*H/16))+xy.y*stride+xy.x/4;
 }
 int sum4(ivec4 p){return p.x+p.y+p.z+p.w;}
 void cosine(inout ivec4 a[4],int lane){

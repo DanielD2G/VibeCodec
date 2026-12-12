@@ -1,4 +1,6 @@
-// All surfaces are tightly packed, planar 8-bit YUV420. One uint holds four pixels.
+// In a standalone receiver leave a gap for interleaved UV after luma.
+// The reference planes then follow the output NV12 in the same allocation.
+layout(constant_id=0) const int CHROMA_PAD=0;
 layout(set=0,binding=0,std430) readonly buffer Input { uint src[]; };
 layout(set=0,binding=1,std430) readonly buffer Reference { uint ref[]; };
 layout(set=0,binding=2,std430) writeonly buffer Output { uint dst[]; };
@@ -12,7 +14,7 @@ const int W=3040, H=1904;
 const int Q[16]=int[](0, 7, 11, 16, 23, 34, 50, 74, 109, 161, 238, 352, 520, 768, 1135, 1678);
 uint tile() { return gl_WorkGroupID.x; }
 ivec2 origin() { return ivec2(tile()%95u,tile()/95u)*32; }
-int wrapAt(int a,int n){return a<0 ? a+n : (a>=n ? a-n : a);}
+int wrapAt(int a,int n){return (a+n)%n;}
 int getRef(ivec2 xy, int w, int h, int base) {
     int i=base + wrapAt(xy.y,h)*w + wrapAt(xy.x,w);
     return int((ref[i>>2]>>((i&3)*8)) & 255u);
@@ -67,7 +69,7 @@ void block(int lane,out ivec2 p,out int w,out int h,out int base,out ivec2 mv) {
     p=origin()/(y?1:2)+4*ivec2(lane%n,(lane%(n*n))/n);
     w=y?W:W/2;
     h=y?H:H/2;
-    base=y?0:(W*H+(lane>=80?W*H/4:0));
+    base=y?0:(W*H+CHROMA_PAD+(lane>=80?W*H/4:0));
     mv=motion(tile());
     if(!y)mv=(mv+1)>>1;
 }
