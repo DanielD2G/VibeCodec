@@ -27,7 +27,9 @@ void main(){
     }
     barrier();
     if(uint(lane)<BINS){
-        tmp[HIST+tile()*BINS+lane]=bins[lane];
+        // Bucket zero stores the previous motion vector in the paired
+        // profile. Independent pictures reset it in the intra pass.
+        tmp[HIST+tile()*BINS+lane]=FLEX!=0u && lane==0 ? packet[TABLE+2u*tile()] : bins[lane];
         if(bins[lane]>0)atomicAdd(tmp[lane],bins[lane]);
     }
 }

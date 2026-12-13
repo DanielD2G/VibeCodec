@@ -11,6 +11,9 @@
 #include <vector>
 
 namespace vbc2 {
+// Paired motion is bounded by 128 pixels in either direction. This is
+// smaller than either reference dimension, including on chroma planes.
+constexpr int maxPairedMotion=128*8;
 constexpr size_t width=3040, height=1904, area=width*height, rawSize=area*3/2;
 constexpr uint32_t tiles=95*60, prefix=4+2*tiles, maxWords=28500;
 constexpr size_t capacity=(prefix+maxWords)*4;

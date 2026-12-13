@@ -27,8 +27,10 @@ void roundTrip(bool intra){
         if(intra){
             for(unsigned j=0;j<6;j++)d[j]=uint8_t(251+i+j);
         }else{
-            uint32_t mv=i%2?192u:65536u-192;
-            store32(d,mv|((65536u-mv)<<16));
+            constexpr int motion[][2]={{511,-509},{-511,511},{0,-1},{1,0},
+                {512,-4},{-8,-512},{-1024,1024},{1024,-1024},{256,-256}};
+            const auto& mv=motion[i%std::size(motion)];
+            store32(d,uint16_t(mv[0])|(uint32_t(mv[1])<<16));
         }
         store32(d+(intra?8:4),words|(n<<(intra?17:16)));
         for(uint32_t j=0;j<n;j++){
@@ -52,9 +54,15 @@ void roundTrip(bool intra){
     store32(packet.data(),uint32_t(data.size()));
     if(!intra){
         auto saved=load32(packet.data()+16);
-        store32(packet.data()+16,(saved&~511u)|193u);
-        rejects([&]{expand(p,data,false,back);});
-        store32(packet.data()+16,1537u<<18);
+        for(uint32_t bad:{257u,767u,257u<<10,767u<<10}){
+            store32(packet.data()+16,(saved&0x7ff00000u)|0x80000000u|bad);
+            rejects([&]{expand(p,data,false,back);});
+        }
+        for(uint32_t bad:{513u,1028u,512u|(1u<<16)}){
+            store32(src.data()+16,bad);
+            rejects([&]{compact(p,src,false,packet);});
+        }
+        store32(packet.data()+16,1537u<<20);
     }else packet[23]=7;
     rejects([&]{expand(p,data,intra,back);});
 }

@@ -449,7 +449,8 @@ void Engine::validate(Data data,bool palette,bool intra,const Profile& profile){
         uint32_t h=word(5+2*i);
         if((h>>16)>1536||(h&65535)+((h>>16)+1)/2>word(0))throw std::runtime_error("Bad tile bounds");
         auto m=word(4+2*i);
-        if(std::abs(int(int16_t(m)))>192||std::abs(int(int16_t(m>>16)))>192)throw std::runtime_error("Bad motion vector");
+        const int maxMotion=profile.flexible?maxPairedMotion:192;
+        if(std::abs(int(int16_t(m)))>maxMotion||std::abs(int(int16_t(m>>16)))>maxMotion)throw std::runtime_error("Bad motion vector");
     }
 }
 // Two reusable command buffers alternate the reference and output pictures.

@@ -22,6 +22,7 @@ int main(int argc,char** argv)try {
     std::deque<uint32_t> ticks;
     uint32_t peak=0,window=0,count=0,visible=p.width*p.height*3/2;
     uint64_t bytes=0;
+    unsigned independent=0;
     auto w=p.width;
     while(true){
         if(file.peek()==EOF)break;
@@ -52,6 +53,7 @@ int main(int argc,char** argv)try {
                 bad.header.index=f.header.index;
             }
         }
+        if(f.header.kind==Intra)++independent;
         dec.receive(f);
         a.download(cpu,true);b.download(client);
         if(client!=cpu)throw std::runtime_error("reference drift at "+std::to_string(count));
@@ -70,7 +72,7 @@ int main(int argc,char** argv)try {
     }
     out.close();
     if(!count||!out)throw std::runtime_error("missing frames");
-    std::cout<<"verified="<<count<<" payloadMbps="<<8.e-6*bytes*p.fps/count<<" rollingBytes="<<peak<<"\n";
+    std::cout<<"verified="<<count<<" payloadMbps="<<8.e-6*bytes*p.fps/count<<" rollingBytes="<<peak<<" independent="<<independent<<"\n";
     return 0;
 }catch(const std::exception& ex){
     std::cerr<<ex.what()<<'\n';return 1;

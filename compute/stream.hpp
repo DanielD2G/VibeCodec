@@ -3,9 +3,9 @@
 #include <vector>
 
 namespace vbc2 {
-// Negotiated version 2. The fixed benchmark file format stays readable via
+// Negotiated version 3. The fixed benchmark file format stays readable via
 // Encoder/Decoder. This path has its own magic so profiles cannot be confused.
-constexpr uint32_t flexMagic=0x32464256u; // VBF2
+constexpr uint32_t flexMagic=0x33464256u; // VBF3
 constexpr size_t expandedCapacity=416*1024;
 
 inline uint32_t load32(const uint8_t* p){
@@ -17,7 +17,9 @@ inline void store32(uint8_t* p,uint32_t v){std::memcpy(p,&v,4);}
 
 // GPU workgroups emit word-aligned tiles in completion order. Serialize in
 // raster order instead: no offsets, no per-tile alignment, exact token count.
-// Motion entries carry two signed 9-bit vectors and an 11-bit token count.
+// Motion entries carry two signed 10-bit components, an 11-bit token count
+// and a shared scale bit. Small vectors retain eighth-pixel accuracy.
+// The search rounds larger vectors to half pixels before reconstruction.
 // Intra entries carry six DC bytes and a 16-bit count.
 inline Data compact(const Profile& p,Data gpu,bool intra,std::span<uint8_t> out){
     uint32_t stride=intra?8:4;
@@ -41,7 +43,15 @@ inline Data compact(const Profile& p,Data gpu,bool intra,std::span<uint8_t> out)
             dst[7]=uint8_t(count>>8);
         }else{
             auto mv=load32(src);
-            store32(dst,(mv&511u)|(((mv>>16)&511u)<<9)|(count<<18));
+            int x=int16_t(mv),y=int16_t(mv>>16);
+            const auto span=std::max(std::abs(x),std::abs(y));
+            if(span>maxPairedMotion)throw std::runtime_error("Motion exceeds reference range");
+            bool coarse=span>511;
+            if(coarse){
+                if((x|y)&3)throw std::runtime_error("Unrepresentable motion");
+                x/=4;y/=4;
+            }
+            store32(dst,(uint32_t(x)&1023u)|((uint32_t(y)&1023u)<<10)|(count<<20)|(uint32_t(coarse)<<31));
         }
         std::memcpy(out.data()+end,gpu.data()+pos,2*count);
         end+=2*count;
@@ -55,7 +65,7 @@ inline Data expand(const Profile& p,Data input,bool intra,std::span<uint8_t> out
     size_t pos=16+stride*p.tiles;
     size_t base=(intra?p.intraPrefix():p.prefix())*4;
     if(input.size()<pos||input.size()>intraCapacity||input.size()!=load32(input.data())||
-       output.size()<base)throw std::runtime_error("Invalid VBF2 size");
+       output.size()<base)throw std::runtime_error("Invalid VBF3 size");
     std::memcpy(output.data(),input.data(),16);
     uint32_t words=0,limit=intra?131071:p.maxWords;
     for(unsigned i=0;i<p.tiles;++i){
@@ -68,21 +78,22 @@ inline Data expand(const Profile& p,Data input,bool intra,std::span<uint8_t> out
             count=src[6]|(unsigned(src[7])<<8);
         }else{
             auto v=load32(src);
-            auto x=int(v<<23)>>23, y=int(v<<14)>>23;
-            if(std::abs(x)>192||std::abs(y)>192)throw std::runtime_error("VBF2 vector");
+            int scale=(v>>31)?4:1;
+            int x=(int(v<<22)>>22)*scale,y=(int(v<<12)>>22)*scale;
+            if(std::abs(x)>maxPairedMotion||std::abs(y)>maxPairedMotion)throw std::runtime_error("VBF3 vector");
             store32(dst,(uint32_t(x)&65535u)|(uint32_t(y)<<16));
-            count=v>>18;
+            count=(v>>20)&2047u;
         }
         auto next=words+(count+1)/2;
         if(count>1536||pos+count*2>input.size()||next>limit||base+4*next>output.size())
-            throw std::runtime_error("VBF2 tile bounds");
+            throw std::runtime_error("VBF3 tile bounds");
         store32(dst+stride,words|(count<<(intra?17:16)));
         std::memcpy(output.data()+base+4*words,input.data()+pos,count*2);
         if(count&1)std::memset(output.data()+base+4*next-2,0,2);
         words=next;
         pos+=count*2;
     }
-    if(pos!=input.size())throw std::runtime_error("Trailing VBF2 bytes");
+    if(pos!=input.size())throw std::runtime_error("Trailing VBF3 bytes");
     store32(output.data(),words);
     return {output.data(),base+4*words};
 }
@@ -95,9 +106,9 @@ public:
     explicit LinkBudget(const Profile& p):refill(p.wirePerFrame()),credit(refill){}
     uint32_t available() const {return Profile::bytesFor(credit+refill);}
     void charge(size_t payload){
-        if(payload>intraCapacity)throw std::runtime_error("VBF2 oversize");
+        if(payload>intraCapacity)throw std::runtime_error("VBF3 oversize");
         auto cost=vibe::wireCost(uint32_t(payload)+16);
-        if(cost>credit+refill)throw std::runtime_error("VBF2 link budget");
+        if(cost>credit+refill)throw std::runtime_error("VBF3 link budget");
         credit=std::min(refill,credit+refill-cost);
     }
 };
@@ -110,7 +121,7 @@ class StreamEncoder {
     uint32_t sequence=0;
 public:
     explicit StreamEncoder(Engine& e):vk(e),p(e.config()),rate(p){
-        if(!p.flexible)throw std::invalid_argument("Missing VBF2 profile");
+        if(!p.flexible)throw std::invalid_argument("Missing VBF3 profile");
     }
     Frame encode(Buffer input,bool refresh=false){
         bool intra=refresh||sequence==0;
@@ -144,7 +155,7 @@ public:
         valid=false;
         if(!p.flexible||h.version!=flexMagic||h.bytes!=f.payload.size()||
            (!intra&&(h.kind!=Motion||!continuous||h.bytes>p.packetLimit)))
-            throw std::runtime_error("VBF2 profile or reference mismatch");
+            throw std::runtime_error("VBF3 profile or reference mismatch");
         if(!continuous)rate=LinkBudget(p);
         rate.charge(h.bytes);
         auto data=expand(p,f.payload,intra,gpu);

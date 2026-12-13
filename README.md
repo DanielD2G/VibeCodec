@@ -106,7 +106,7 @@ Use a raw, tightly packed **3040 × 1904** NV12 file with 8-bit SDR BT.709 color
 
 | Profile | How it works | Reference |
 |:---|:---|:---|
-| **VBC2 paired v2** | Negotiated SDR video, compact tile directories and motion-compensated residuals. Requires a matching Clue client and host. | [Streaming profile and tests](STREAM.md) |
+| **VBC2 paired v3** | Negotiated SDR video, compact tile directories and motion-compensated residuals. Requires a matching Clue client and host. | [Streaming profile and tests](STREAM.md) |
 | **VBC2** | Vulkan compute shaders handle motion prediction, residuals, and palettes. The encoder and decoder maintain independent reference frames. | [Format and API](VBC2.md) |
 | **VBC1** | A Direct3D 11 texture feeds a low-latency HEVC Main encoder with per-frame rate control and a repeat command. Decode with NVDEC or Android MediaCodec. | [Format and API](FORMAT.md) |
 

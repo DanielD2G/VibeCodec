@@ -5,7 +5,7 @@ shared uint best;
 shared ivec2 center;
 int errorAt(ivec2 mv,int stride){
     int sad=0;
-    for(int i=0;i<16;i++) {
+    for(int i=0;i<(stride==64?8:16);i++) {
         ivec2 xy=origin()+ivec2(2+((i*7)&27),1+((i*13)&29));
         xy.y=min(xy.y,H-1);
         int pos=xy.y*W+xy.x;
@@ -27,16 +27,22 @@ void main(){
     uint lane=gl_LocalInvocationIndex;
     if(lane==0){best=0xffffffffu;center=ivec2(0);}
     barrier();
-    ivec2 grid=ivec2(lane%8,lane/8)-3;
-    for(int stepSize=16;stepSize>0;stepSize>>=2){
-        ivec2 mv=center+grid*stepSize;
+    // Alternating the origin covers both directions on an even-sized grid.
+    // Adjacent tiles share their winners during refinement. Interleave 16-
+    // and 24-pixel coarse steps with half as many samples on that first pass.
+    ivec2 bias=ivec2(3);
+    if(FLEX!=0u)bias+=ivec2(int(tile()%uint(COLS))&1,int(tile()/uint(COLS))&1);
+    ivec2 grid=ivec2(lane%8,lane/8)-bias;
+    for(int stepSize=FLEX!=0u?64:16;stepSize>0;stepSize>>=2){
+        int scale=(stepSize==64 && ((tile()%uint(COLS)+tile()/uint(COLS))&2u)!=0u)?96:stepSize;
+        ivec2 mv=center+grid*scale;
         int cost=errorAt(mv,stepSize);
         uint rank=uint(cost*128+abs(mv.x)+abs(mv.y));
         atomicMin(best,(rank<<8)|lane);
         barrier();
         if(lane==0) {
             int win=int(best&63u);
-            center+=(ivec2(win%8,win/8)-3)*stepSize;
+            center+=(ivec2(win%8,win/8)-bias)*scale;
             best=0xffffffffu;
         }
         barrier();

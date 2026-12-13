@@ -5,6 +5,12 @@ shared uint best;
 shared ivec2 vectors[32];
 shared int gram[5];
 ivec2 candidate(uint lane){
+    // Reuse the previous winner as a candidate, never as an implicit
+    // reference. Only this workgroup accesses its tile's history.
+    if(FLEX!=0u && lane==30u){
+        uint last=tmp[HIST+tile()*BINS];
+        return (ivec2(int(last<<16)>>16,int(last)>>16)+1)>>1;
+    }
     // Test close neighbours, wider motion and whole-pixel versions.
     int k=int(lane%25);
     int ix=int(tile())%COLS,iy=int(tile())/COLS;
@@ -38,6 +44,8 @@ void main(){
         cost+=d.x*d.x+d.y*d.y+d.z*d.z+d.w*d.w;
     }
     cost+=((v.x&3)|(v.y&3))!=0 ? 80 : 0;
+    // Prefer stationary pixels and consistent motion when samples tie.
+    if(FLEX!=0u && (v.x|v.y)!=0)cost+=id==30u?8:32;
     atomicMin(best,(uint(cost)<<6)|id);
     barrier();
     // One local least-squares optical-flow step around the winning vector.
@@ -59,7 +67,13 @@ void main(){
     if(id==0){
         float xx=float(gram[0]+2200),xy=float(gram[1]),yy=float(gram[2]+2200);
         vec2 delta=16.0*mat2(yy,-xy,-xy,xx)*vec2(gram[3],gram[4])/(xx*yy-xy*xy);
-        if(((m.x|m.y)&7)!=0 || (FLEX!=0u && (m.x|m.y)!=0))m+=ivec2(clamp(round(delta),vec2(-2),vec2(2)));
+        // Keep an exact whole-pixel match on fast pans. Optical-flow noise
+        // would otherwise blur the same edge on each successive prediction.
+        int speed=max(abs(m.x),abs(m.y));
+        if(((m.x|m.y)&7)!=0 || (FLEX!=0u && speed>0 && speed<96))
+            m+=ivec2(clamp(round(delta),vec2(-2),vec2(2)));
+        // Apply the wire precision before predicting either reference.
+        if(FLEX!=0u && max(abs(m.x),abs(m.y))>511)m=((m+2)>>2)<<2;
         packet[TABLE+tile()*2u]=(uint(m.x)&65535u)|(uint(m.y)<<16);
     }
 }
