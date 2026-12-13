@@ -6,14 +6,25 @@ layout(set=0,binding=1,std430) readonly buffer Reference { uint ref[]; };
 layout(set=0,binding=2,std430) writeonly buffer Output { uint dst[]; };
 layout(set=0,binding=3,std430) buffer Bitstream { uint packet[]; };
 layout(set=0,binding=4,std430) buffer Scratch { uint tmp[]; };
-const uint TILES=5700u, TABLE=4u, BODY=TABLE+2u*TILES;
-const uint WORDS=28500u;
+layout(constant_id=3) const uint TILES=5700u;
+const uint TABLE=4u, BODY=TABLE+2u*TILES;
+layout(constant_id=4) const uint WORDS=28500u;
+layout(constant_id=5) const uint FLEX=0u;
 const uint INTRA=TABLE+3u*TILES;
 const uint HIST=64u+TILES*384u;
-const int W=3040, H=1904;
+const uint BINS=FLEX!=0u?64u:16u;
+// Keep two extra bits of magnitude for ranking only. These never travel on
+// the wire. Prefer the larger errors even when both quantize to one symbol.
+uint priorityOf(uint token){
+    uint level=token&15u;
+    return FLEX==0u||level==0u ? level : (level<<2)|((token>>5)&3u);
+}
+layout(constant_id=1) const int W=3040;
+layout(constant_id=2) const int H=1904;
+const int COLS=W/32, ROWS=(H+31)/32;
 const int Q[16]=int[](0, 7, 11, 16, 23, 34, 50, 74, 109, 161, 238, 352, 520, 768, 1135, 1678);
 uint tile() { return gl_WorkGroupID.x; }
-ivec2 origin() { return ivec2(tile()%95u,tile()/95u)*32; }
+ivec2 origin() { return ivec2(tile()%uint(COLS),tile()/uint(COLS))*32; }
 int wrapAt(int a,int n){return (a+n)%n;}
 int getRef(ivec2 xy, int w, int h, int base) {
     int i=base + wrapAt(xy.y,h)*w + wrapAt(xy.x,w);

@@ -7,9 +7,9 @@ shared int gram[5];
 ivec2 candidate(uint lane){
     // Test close neighbours, wider motion and whole-pixel versions.
     int k=int(lane%25);
-    int ix=int(tile())%95,iy=int(tile())/95;
+    int ix=int(tile())%COLS,iy=int(tile())/COLS;
     ivec2 o=ivec2(k%5,k/5)-2;
-    uint blockIndex=uint(clamp(iy+o.y,0,59)*95+clamp(ix+o.x,0,94));
+    uint blockIndex=uint(clamp(iy+o.y,0,ROWS-1)*COLS+clamp(ix+o.x,0,COLS-1));
     if(lane>=25)blockIndex=(tile()+lane*997u)%TILES;
     uint m=tmp[64+blockIndex];
     ivec2 v=ivec2(int(m<<16)>>16,int(m)>>16);
@@ -59,7 +59,7 @@ void main(){
     if(id==0){
         float xx=float(gram[0]+2200),xy=float(gram[1]),yy=float(gram[2]+2200);
         vec2 delta=16.0*mat2(yy,-xy,-xy,xx)*vec2(gram[3],gram[4])/(xx*yy-xy*xy);
-        if(((m.x|m.y)&7)!=0)m+=ivec2(clamp(round(delta),vec2(-2),vec2(2)));
+        if(((m.x|m.y)&7)!=0 || (FLEX!=0u && (m.x|m.y)!=0))m+=ivec2(clamp(round(delta),vec2(-2),vec2(2)));
         packet[TABLE+tile()*2u]=(uint(m.x)&65535u)|(uint(m.y)<<16);
     }
 }

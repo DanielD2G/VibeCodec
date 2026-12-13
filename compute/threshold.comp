@@ -4,12 +4,17 @@ layout(local_size_x=1) in;
 void main(){
     uint left=2u*(packet[3]==0u?WORDS:packet[3])-TILES;
     uint cutoff=0;
-    for(int i=15;i>0;i--){
+    for(int i=int(BINS)-1;i>0;i--){
         if(tmp[i]>left){cutoff=uint(i);break;}
         left-=tmp[i];
     }
+    uint high=0;
+    for(uint i=13u*(BINS/16u);i<BINS;i++)high+=tmp[i];
+    uint tied=tmp[cutoff];
     tmp[16]=cutoff;
     tmp[17]=left;
+    tmp[18]=0;
+    tmp[19]=tied;
     packet[1]=cutoff;
-    packet[2]=tmp[13]+tmp[14]+tmp[15];
+    packet[2]=high;
 }

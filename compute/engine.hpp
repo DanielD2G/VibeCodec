@@ -3,6 +3,7 @@
 #include <android/hardware_buffer.h>
 #endif
 #include <vulkan/vulkan.h>
+#include "profile.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -23,6 +24,7 @@ struct Buffer {
     size_t size{};
 };
 class Engine {
+    const Profile profile;
     VkInstance instance{};
     VkPhysicalDevice gpu{};
     VkDevice device{};
@@ -72,6 +74,8 @@ class Engine {
     void stage(unsigned pass,uint32_t count);
 public:
     Engine()=default;
+    explicit Engine(Profile p):profile(p){}
+    const Profile& config() const {return profile;}
     Engine(const Engine&)=delete;
     ~Engine();
     void open(const std::filesystem::path& shaderPath,bool receiveOnly=false);
@@ -88,7 +92,7 @@ public:
     Data palette(Buffer input);
     void decode(Data bytes,bool palette=false,bool intra=false);
     void download(std::span<uint8_t> nv12,bool sender=false);
-    static void validate(Data bytes,bool palette=false,bool intra=false);
+    static void validate(Data bytes,bool palette=false,bool intra=false,const Profile& profile=Profile{});
 };
 void interleave(Data i420,std::span<uint8_t> nv12);
 } // namespace vbc2

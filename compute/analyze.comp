@@ -1,10 +1,10 @@
 #version 450
 #include "common.glsl"
 layout(local_size_x=96) in;
-shared uint bins[16];
+shared uint bins[BINS];
 void main(){
     int lane=int(gl_LocalInvocationIndex);
-    if(lane<16)bins[lane]=0u;
+    if(uint(lane)<BINS)bins[lane]=0u;
     barrier();
     ivec2 p,mv;
     int w,h,base;
@@ -18,14 +18,16 @@ void main(){
     uint start=64u+tile()*384u+uint(lane);
     for(int i=0;i<4;i++){
         // Logarithmic magnitude levels and a dead zone around zero.
-        ivec4 z=clamp(ivec4(log2(max(vec4(abs(v[i])),vec4(1.0)))*1.78-3.46),0,15);
-        uvec4 codes=uvec4(z+mix(ivec4(0),ivec4(16),lessThan(v[i],ivec4(0))));
-        tmp[start+uint(i)*96u]=bytes(ivec4(codes));
-        for(int k=0;k<4;k++) if(z[k]!=0) atomicAdd(bins[z[k]],1u);
+        vec4 magnitude=log2(max(vec4(abs(v[i])),vec4(1.0)))*1.78-3.46;
+        ivec4 z=clamp(ivec4(magnitude),0,15);
+        ivec4 codes=z+mix(ivec4(0),ivec4(16),lessThan(v[i],ivec4(0)));
+        if(FLEX!=0u)codes|=clamp(ivec4((magnitude-vec4(z))*4.0),0,3)<<5;
+        tmp[start+uint(i)*96u]=bytes(codes);
+        for(int k=0;k<4;k++) if(z[k]!=0) atomicAdd(bins[priorityOf(uint(codes[k]))],1u);
     }
     barrier();
-    if(lane<16){
-        tmp[HIST+tile()*16u+lane]=bins[lane];
+    if(uint(lane)<BINS){
+        tmp[HIST+tile()*BINS+lane]=bins[lane];
         if(bins[lane]>0)atomicAdd(tmp[lane],bins[lane]);
     }
 }

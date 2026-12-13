@@ -11,12 +11,12 @@ void main(){
         ties=0u;
         quota=0u;
         if(cutoff!=0){
-            uint n=tmp[HIST+tile()*16u+cutoff];
+            uint n=tmp[HIST+tile()*BINS+cutoff];
             if(n>0){
                 // One atomic per tile, not one per coefficient. The rounded
                 // differences telescope across tiles, even for dense noise.
                 uint start=atomicAdd(tmp[18],n);
-                float share=float(tmp[17])/float(tmp[cutoff]);
+                float share=float(tmp[17])/float(tmp[19]);
                 quota=uint(roundEven(float(start+n)*share))-uint(roundEven(float(start)*share));
             }
         }
@@ -25,13 +25,13 @@ void main(){
     for(uint i=0;i<4u;i++){
         uint bits=tmp[64u+tile()*384u+lane+i*96u];
         for(uint j=0;j<4u;j++){
-            uint code=(bits>>(8u*j))&31u;
-            uint level=code&15u;
+            uint code=(bits>>(8u*j))&255u;
+            uint level=priorityOf(code);
             bool take=level>cutoff;
             if(level==cutoff && level!=0) take=atomicAdd(ties,1u)<quota;
             if(take){
                 uint k=atomicAdd(count,1u);
-                tokens[k]=((lane*16u+i*4u+j)<<5)|code;
+                tokens[k]=((lane*16u+i*4u+j)<<5)|(code&31u);
             }
         }
     }

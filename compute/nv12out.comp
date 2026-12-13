@@ -2,7 +2,9 @@
 layout(local_size_x=256) in;
 layout(set=0,binding=2,std430) readonly buffer Picture { uint planar[]; };
 layout(set=0,binding=5,std430) writeonly buffer NV12 { uint nv12[]; };
-const uint area=3040u*1904u/4u;
+layout(constant_id=1) const uint W=3040u;
+layout(constant_id=2) const uint H=1904u;
+const uint area=W*H/4u;
 layout(constant_id=0) const int CHROMA_PAD=0;
 void main(){
     uint id=gl_GlobalInvocationID.x+(CHROMA_PAD!=0?area:0u);

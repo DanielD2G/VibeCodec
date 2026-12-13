@@ -2,7 +2,9 @@
 layout(local_size_x=256) in;
 layout(set=0,binding=5,std430) readonly buffer NV12 { uint nv12[]; };
 layout(set=0,binding=0,std430) writeonly buffer Work { uint planar[]; };
-const uint area=3040u*1904u/4u;
+layout(constant_id=1) const uint W=3040u;
+layout(constant_id=2) const uint H=1904u;
+const uint area=W*H/4u;
 void main(){
     uint id=gl_GlobalInvocationID.x;
     if(id<area)planar[id]=nv12[id];

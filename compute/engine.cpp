@@ -21,8 +21,8 @@ void check(VkResult status,const char* call) {
 constexpr uint32_t local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 constexpr uint32_t cpu=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 constexpr uint32_t cached=cpu|VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-constexpr unsigned conversionGroups=(area/4+area/16+255)/256;
-constexpr unsigned chromaGroups=(area/16+255)/256;
+// Includes the uncompressed directory and worst-case per-tile alignment.
+constexpr uint32_t storageLimit=416*1024;
 constexpr auto compute=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT;
 constexpr auto read=VK_ACCESS_SHADER_READ_BIT;
@@ -91,7 +91,7 @@ void Engine::openFront(const std::filesystem::path& shaders,AHardwareBuffer* fir
         if(!output)throw std::invalid_argument("Missing shared output");
         AHardwareBuffer_Desc desc{};
         AHardwareBuffer_describe(output,&desc);
-        if(desc.format!=AHARDWAREBUFFER_FORMAT_BLOB || desc.width<rawSize ||
+        if(desc.format!=AHARDWAREBUFFER_FORMAT_BLOB || desc.width<profile.rawSize() ||
            !(desc.usage&AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER))
             throw std::invalid_argument("Expected I420-sized GPU buffer");
     }
@@ -106,7 +106,7 @@ Buffer Engine::importOutput(AHardwareBuffer* outputBuffer){
     VkAndroidHardwareBufferPropertiesANDROID p{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
     VK_CHECK(props(device,outputBuffer,&p));
     auto& b=owned.emplace_back();
-    b.size=rawSize;
+    b.size=profile.rawSize();
     VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
     ext.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -171,7 +171,9 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(candidate,&props);
 #ifdef _WIN32
-        if(props.vendorID!=0x10de)continue;
+        if(std::getenv("VBC_CPU_TEST")) {
+            if(props.deviceType!=VK_PHYSICAL_DEVICE_TYPE_CPU)continue;
+        }else if(props.vendorID!=0x10de)continue;
 #endif
         if(props.limits.maxPerStageDescriptorStorageBuffers<6 || props.limits.maxDescriptorSetStorageBuffers<6 ||
            props.limits.maxComputeWorkGroupInvocations<256 || props.limits.maxComputeWorkGroupSize[0]<256)continue;
@@ -268,10 +270,13 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
         cp.stage.module=module; cp.stage.pName="main"; cp.layout=layout;
         // Standalone decode shares Y with the final NV12 output. Keep U,V
         // separately at the end so the next picture can still reference them.
-        const int32_t pad=area/2;
-        VkSpecializationMapEntry entry{0,0,sizeof pad};
-        VkSpecializationInfo specialization{1,&entry,sizeof pad,&pad};
-        if(receiveOnly&&!sharedOutput)cp.stage.pSpecializationInfo=&specialization;
+        const uint32_t values[]={
+            receiveOnly&&!sharedOutput ? profile.area()/2 : 0u,
+            profile.stride,profile.rows,profile.tiles,profile.maxWords,profile.flexible?1u:0u};
+        VkSpecializationMapEntry entries[6]{};
+        for(uint32_t k=0;k<6;k++)entries[k]={k,k*4,4};
+        VkSpecializationInfo specialization{6,entries,sizeof values,values};
+        cp.stage.pSpecializationInfo=&specialization;
         auto status=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&cp,nullptr,&pipes[i]);
         vkDestroyShaderModule(device,module,nullptr);
         check(status,"pipeline");
@@ -281,21 +286,21 @@ void Engine::open(const std::filesystem::path& path,bool receiveOnly){
         for(int i=0;i<2;i++)decRef[i]=importOutput(outputBuffers[i]);
     }else
 #endif
-    for(auto& f:decRef) f=allocate(receiveOnly?2*area:rawSize,local);
-    if(!receiveOnly)display=allocate(rawSize,local);
-    surface=allocate(rawSize,cached);
-    static_assert(paletteCapacity>=capacity);
-    received=allocate(intraCapacity,local|cpu);
+    for(auto& f:decRef) f=allocate(receiveOnly?2*profile.area():profile.rawSize(),local);
+    if(!receiveOnly)display=allocate(profile.rawSize(),local);
+    surface=allocate(profile.rawSize(),cached);
+
+    received=allocate(storageLimit,local|cpu);
     if(receiveOnly){
         scratch=allocate(256,local);
         if(timeline)for(unsigned i=0;i<2;i++)recordReceiver(i);
         return;
     }
-    for(auto& f:encRef) f=allocate(rawSize,local);
-    work=allocate(rawSize,local);
-    packet=allocate(intraCapacity,local);
-    readback=allocate(intraCapacity,cached);
-    scratch=allocate(4*(64+tiles*400),local);
+    for(auto& f:encRef) f=allocate(profile.rawSize(),local);
+    work=allocate(profile.rawSize(),local);
+    packet=allocate(storageLimit,local);
+    readback=allocate(storageLimit,cached);
+    scratch=allocate(4*(64+profile.tiles*(profile.flexible?448:400)),local);
 }
 void Engine::begin(){
     VK_CHECK(vkResetCommandBuffer(cmd,0));
@@ -331,7 +336,13 @@ void Engine::wait(VkFence completion){
         if(status==VK_SUCCESS)return;
         if(status!=VK_NOT_READY)check(status,"poll GPU");
     }while(std::chrono::steady_clock::now()<until);
-    VK_CHECK(vkWaitForFences(device,1,&completion,VK_TRUE,1000000000));
+    uint64_t timeout=1000000000;
+#ifdef _WIN32
+    // Software Vulkan under a restricted CPU affinity can take several
+    // seconds on a full resolution frame. Never change the GPU watchdog.
+    if(std::getenv("VBC_CPU_TEST"))timeout=15000000000ULL;
+#endif
+    VK_CHECK(vkWaitForFences(device,1,&completion,VK_TRUE,timeout));
 }
 void Engine::bind(const std::array<Buffer,6>& buffers,VkCommandBuffer target,VkDescriptorSet targetSet){
     VkDescriptorBufferInfo infos[6]{};
@@ -352,79 +363,79 @@ void Engine::stage(unsigned pass,uint32_t count){
     barrier(compute,write,compute|transfer,read|write|VK_ACCESS_TRANSFER_READ_BIT);
 }
 void Engine::update(Buffer b,Data data){
-    if(data.size()!=rawSize||b.size!=rawSize||!b.host)throw std::invalid_argument("Expected full NV12 surface");
-    std::memcpy(b.host,data.data(),rawSize);
+    if(data.size()!=profile.rawSize()||b.size!=profile.rawSize()||!b.host)throw std::invalid_argument("Expected full NV12 surface");
+    std::memcpy(b.host,data.data(),profile.rawSize());
 }
 Buffer Engine::upload(Data data){
-    auto frame=allocate(rawSize,local|cpu);
+    auto frame=allocate(profile.rawSize(),local|cpu);
     update(frame,data);
     return frame;
 }
 Data Engine::encode(Buffer input,uint32_t intraBytes){
-    if(intraBytes && (intraBytes<4*(intraPrefix+tiles)||intraBytes>intraCapacity))
+    if(intraBytes && (intraBytes<4*(profile.intraPrefix()+(profile.tiles+1)/2)||intraBytes>storageLimit))
         throw std::invalid_argument("Invalid intra budget");
     begin();
     bind({work,encRef[enc],encRef[1-enc],packet,scratch,input});
-    stage(10,conversionGroups);
+    stage(10,((profile.area()/4+profile.area()/16+255)/256));
     if(intraBytes){
         vkCmdFillBuffer(cmd,packet.handle,0,12,0);
-        vkCmdFillBuffer(cmd,packet.handle,12,4,intraBytes/4-intraPrefix);
-        vkCmdFillBuffer(cmd,packet.handle,16,12*tiles,0);
+        vkCmdFillBuffer(cmd,packet.handle,12,4,intraBytes/4-profile.intraPrefix());
+        vkCmdFillBuffer(cmd,packet.handle,16,12*profile.tiles,0);
     }else vkCmdFillBuffer(cmd,packet.handle,0,16,0);
     vkCmdFillBuffer(cmd,scratch.handle,0,256,0);
     barrier(transfer,VK_ACCESS_TRANSFER_WRITE_BIT,compute,read|write);
-    if(intraBytes)stage(8,tiles);
-    else { stage(0,tiles); stage(5,tiles); stage(1,tiles); }
-    stage(2,1); stage(3,tiles);
-    VkBufferCopy copy{0,0,intraBytes ? intraBytes : capacity};
+    if(intraBytes)stage(8,profile.tiles);
+    else { stage(0,profile.tiles); stage(5,profile.tiles); stage(1,profile.tiles); }
+    stage(2,1); stage(3,profile.tiles);
+    VkBufferCopy copy{0,0,intraBytes ? intraBytes : profile.capacity()};
     vkCmdCopyBuffer(cmd,packet.handle,readback.handle,1,&copy);
-    stage(intraBytes?9:4,tiles);
+    stage(intraBytes?9:4,profile.tiles);
     finish();
     enc=1-enc;
     uint32_t words;
     std::memcpy(&words,readback.host,4);
-    if(words>(intraBytes?intraBytes/4-intraPrefix:maxWords))throw std::runtime_error("Token overflow");
-    return {readback.host,((intraBytes?intraPrefix:prefix)+words)*4};
+    if(words>(intraBytes?intraBytes/4-profile.intraPrefix():profile.maxWords))throw std::runtime_error("Token overflow");
+    return {readback.host,((intraBytes?profile.intraPrefix():profile.prefix())+words)*4};
 }
 Data Engine::palette(Buffer input){
     begin();
     bind({work,encRef[enc],encRef[1-enc],packet,scratch,input});
-    stage(10,conversionGroups);
+    stage(10,((profile.area()/4+profile.area()/16+255)/256));
     vkCmdFillBuffer(cmd,packet.handle,0,16,0);
     barrier(transfer,VK_ACCESS_TRANSFER_WRITE_BIT,compute,read|write);
-    stage(6,tiles);
+    stage(6,profile.tiles);
     VkBufferCopy copy{0,0,paletteCapacity};
     vkCmdCopyBuffer(cmd,packet.handle,readback.handle,1,&copy);
-    stage(7,tiles);
+    stage(7,profile.tiles);
     finish();
     uint32_t words;
     std::memcpy(&words,readback.host,4);
-    if(words>paletteCapacity/4-palettePrefix)return {};
+    if(words>paletteCapacity/4-profile.palettePrefix())return {};
     enc=1-enc;
-    return {readback.host,(palettePrefix+words)*4};
+    return {readback.host,(profile.palettePrefix()+words)*4};
 }
-void Engine::validate(Data data,bool palette,bool intra){
+void Engine::validate(Data data,bool palette,bool intra,const Profile& profile){
     auto word=[&](size_t i){uint32_t x;std::memcpy(&x,data.data()+i*4,4);return x;};
     if(intra){
-        if(data.size()<4*intraPrefix||data.size()>intraCapacity||data.size()%4||
-           word(0)!=data.size()/4-intraPrefix)throw std::runtime_error("Bad intra size");
-        for(unsigned i=0;i<tiles;i++){
+        if(data.size()<4*profile.intraPrefix()||data.size()>storageLimit||data.size()%4||
+           word(0)!=data.size()/4-profile.intraPrefix())throw std::runtime_error("Bad intra size");
+        for(unsigned i=0;i<profile.tiles;i++){
             uint32_t h=word(6+3*i);
             if((h>>17)>1536||(h&131071)+((h>>17)+1)/2>word(0))throw std::runtime_error("Bad intra tile");
         }
         return;
     }
     if(palette){
-        if(data.size()<4*palettePrefix||data.size()>paletteCapacity||data.size()%4||
-           word(0)!=data.size()/4-palettePrefix)throw std::runtime_error("Bad palette size");
-        for(unsigned i=0;i<tiles;i++){
+        if(data.size()<4*profile.palettePrefix()||data.size()>paletteCapacity||data.size()%4||
+           word(0)!=data.size()/4-profile.palettePrefix())throw std::runtime_error("Bad palette size");
+        for(unsigned i=0;i<profile.tiles;i++){
             uint32_t d=word(4+i);
             if((d>>24)==255)continue;
             unsigned start=d>>16;
             if(start+7>word(0))throw std::runtime_error("Bad palette offset");
             unsigned n=0,extra=0;
             for(unsigned j=1;j<=6;j++){
-                uint32_t m=word(palettePrefix+start+j),high=m&0xaaaaaaaau;
+                uint32_t m=word(profile.palettePrefix()+start+j),high=m&0xaaaaaaaau;
                 n+=std::popcount(high)+std::popcount(high&(m<<1));
                 extra|=high&(m<<1);
             }
@@ -432,9 +443,9 @@ void Engine::validate(Data data,bool palette,bool intra){
         }
         return;
     }
-    if(data.size()<4*prefix||data.size()>capacity||data.size()%4)throw std::runtime_error("Bad motion frame length");
-    if((word(0)+prefix)*4!=data.size()||word(0)>maxWords)throw std::runtime_error("Bad token count");
-    for(unsigned i=0;i<tiles;i++){
+    if(data.size()<4*profile.prefix()||data.size()>profile.capacity()||data.size()%4)throw std::runtime_error("Bad motion frame length");
+    if((word(0)+profile.prefix())*4!=data.size()||word(0)>profile.maxWords)throw std::runtime_error("Bad token count");
+    for(unsigned i=0;i<profile.tiles;i++){
         uint32_t h=word(5+2*i);
         if((h>>16)>1536||(h&65535)+((h>>16)+1)/2>word(0))throw std::runtime_error("Bad tile bounds");
         auto m=word(4+2*i);
@@ -516,15 +527,15 @@ void Engine::drain(){
     wait(slot.done);
 }
 void Engine::decode(Data data,bool palette,bool intra){
-    validate(data,palette,intra);
+    validate(data,palette,intra,profile);
     std::memcpy(received.host,data.data(),data.size());
-    bool sharedLuma=decRef[dec].size>rawSize;
+    bool sharedLuma=decRef[dec].size>profile.rawSize();
     if(sharedLuma)display=decRef[1-dec];
     if(timeline){
         if(pending<0)enqueue(dec);
         VkDispatchIndirectCommand dims[4]{};
-        dims[palette?1:intra?2:0]={tiles,1,1};
-        if(!sharedOutput)dims[3]={chromaGroups,1,1};
+        dims[palette?1:intra?2:0]={profile.tiles,1,1};
+        if(!sharedOutput)dims[3]={((profile.area()/16+255)/256),1,1};
         std::memcpy(slots[dec].groups.host,dims,sizeof dims);
         VK_CHECK(release());
         // Pay the next submission while this picture executes. No access
@@ -536,24 +547,25 @@ void Engine::decode(Data data,bool palette,bool intra){
     }
     begin();
     bind({surface,decRef[dec],decRef[1-dec],received,scratch,display});
-    stage(palette?7:(intra?9:4),tiles);
-    stage(11,sharedLuma?chromaGroups:conversionGroups);
+    stage(palette?7:(intra?9:4),profile.tiles);
+    stage(11,sharedLuma?((profile.area()/16+255)/256):((profile.area()/4+profile.area()/16+255)/256));
     finish();
     dec=1-dec;
 }
 void Engine::download(std::span<uint8_t> out,bool sender){
     drain();
-    if(out.size()!=rawSize)throw std::invalid_argument("Invalid readback size");
+    if(out.size()!=profile.rawSize())throw std::invalid_argument("Invalid readback size");
     begin();
-    VkBufferCopy copy{0,0,rawSize};
+    VkBufferCopy copy{0,0,profile.rawSize()};
     transferOwnership(cmd,true);
     vkCmdCopyBuffer(cmd,sender?encRef[enc].handle:(sharedOutput?decRef[dec].handle:display.handle),surface.handle,1,&copy);
     transferOwnership(cmd,false);
     finish();
-    if(sender||sharedOutput)interleave(Data(surface.host,rawSize),out);
-    else std::memcpy(out.data(),surface.host,rawSize);
+    if(sender||sharedOutput)interleave(Data(surface.host,profile.rawSize()),out);
+    else std::memcpy(out.data(),surface.host,profile.rawSize());
 }
 void interleave(Data input,std::span<uint8_t> out) {
+    const size_t area=input.size()/3*2;
     std::memcpy(out.data(),input.data(),area);
     for(size_t i=0;i<area/4;i++){
         out[area+2*i]=input[area+i]; out[area+2*i+1]=input[area+area/4+i];
